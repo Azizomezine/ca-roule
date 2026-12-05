@@ -4,6 +4,15 @@
 
 **A dispatch dashboard for Paris’s Vélib’ bike-share network.** See which stations might run out of bikes in the next hour and where a truck could pick up spares. A dispatcher reviews each proposal before a dry run.
 
+<p>
+  <a href="https://mistral.ai"><img src="https://cdn.simpleicons.org/mistralai" height="28" alt="Mistral AI"></a>&nbsp;&nbsp;
+  <a href="https://clickhouse.com"><img src="https://cdn.simpleicons.org/clickhouse" height="28" alt="ClickHouse"></a>&nbsp;&nbsp;
+  <a href="https://langfuse.com"><img src="https://langfuse.com/langfuse_icon.svg" height="28" alt="Langfuse"></a>&nbsp;&nbsp;
+  <a href="https://huggingface.co"><img src="https://cdn.simpleicons.org/huggingface" height="28" alt="Hugging Face"></a>&nbsp;&nbsp;
+  <a href="https://streamlit.io"><img src="https://cdn.simpleicons.org/streamlit" height="28" alt="Streamlit"></a>&nbsp;&nbsp;
+  <a href="https://www.python.org"><img src="https://cdn.simpleicons.org/python" height="28" alt="Python"></a>
+</p>
+
 [Run it locally](#run-it-locally) · [See the backtest](#what-the-backtest-found)
 
 ![Replay of 30 November in Paris. At 07:00, 30 stations are flagged. By 07:30, 8 have emptied. By 08:00, 22 have emptied.](docs/readme-replay.gif)
@@ -37,7 +46,7 @@ Open the Local URL printed by Streamlit and choose **Replay last week**. The dow
 <details>
 <summary>Run the agent, CLI and evaluation</summary>
 
-Set `MISTRAL_API_KEY` for Large 4. With only `OPENAI_API_KEY`, the app labels the run as an OpenAI stand-in (`gpt-4.1` by default, configurable via `OPENAI_MODEL`). With neither, it labels the plan as greedy. Configure `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` for traces. CLI agent runs require tracing unless you pass `--allow-untraced`.
+Set `MISTRAL_API_KEY` for Large 4. With only `OPENAI_API_KEY`, the app labels the run as an OpenAI stand-in (`gpt-4.1` by default, configurable via `OPENAI_MODEL`). With neither, it labels the plan as greedy. Configure `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` (or `LANGFUSE_BASE_URL`) for traces. CLI agent runs require tracing unless you pass `--allow-untraced`.
 
 ```bash
 uv run python -m videplein propose --at "2026-12-04 08:00"
@@ -80,5 +89,11 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 1. **Forecast.** [ClickHouse via chDB](videplein/store.py) stores the 15-minute history. [Timestral](videplein/forecast.py) reads only observations before the forecast time and produces q10 through q90 bike counts. [Risk code](videplein/risk.py) estimates the chance each station empties within an hour.
 2. **Propose.** [The planner](videplein/planner.py) enumerates legal moves and bike limits. The Large 4 orchestrator, drafter and critic work from those candidates. [The validator](videplein/agent.py) rejects unknown moves, oversize loads, duplicate receivers, overdrawn donors and plans over six stops.
 3. **Approve and replay.** [A named dispatcher](videplein/approval.py) types the exact confirmation phrase. The dry run is logged in ClickHouse. [The replay](videplein/simulate.py) compares the same two hours with and without the approved moves. With tracing configured, Langfuse records the agent calls and validator checks.
+
+### Architecture
+
+![Animated architecture: Hugging Face to ClickHouse to Timestral to risk and planner to Mistral Large 4, then validator, dispatcher approval, dry run and dashboard; agent runs traced in Langfuse](docs/architecture.gif)
+
+[Still image](docs/architecture.png) · [Interactive version](docs/architecture.html) (open in a browser: pan, zoom, guided views, links to source) · [Archify spec](docs/architecture.archify.json)
 
 [Five-minute demo script](docs/PITCH.md) · [Dashboard design](design/SPEC.md) · [Build notes](STATUS.md) · [Credits and upstream licenses](NOTICE.md)

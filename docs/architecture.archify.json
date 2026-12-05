@@ -1,0 +1,328 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Ça Roule: forecast, plan, approve",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1160,
+      640
+    ],
+    "repository": {
+      "url": "https://github.com/m2moiz/vide-plein",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "b9fa24921765862a7ab78c89083229434461a041"
+    },
+    "views": [
+      {
+        "id": "forecast-path",
+        "label": "Forecast path",
+        "focus": [
+          "hf",
+          "clickhouse",
+          "timestral",
+          "planner"
+        ],
+        "note": "Station history becomes a 2 h quantile forecast, a risk table and every legal truck move."
+      },
+      {
+        "id": "agent-gate",
+        "label": "Agent and human gate",
+        "focus": [
+          "mistral",
+          "validator",
+          "human",
+          "dryrun",
+          "langfuse"
+        ],
+        "note": "The LLM picks move ids only; code re-checks, a human approves, execution is a dry run."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "hf",
+      "type": "external",
+      "label": "Hugging Face",
+      "sublabel": "Velib' history, 4.7 M rows",
+      "brand": "hugging-face",
+      "pos": [
+        30,
+        140
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/store.py"
+        }
+      ]
+    },
+    {
+      "id": "clickhouse",
+      "type": "database",
+      "label": "ClickHouse (chDB)",
+      "sublabel": "15-min grid + action log",
+      "brand": "clickhouse",
+      "pos": [
+        260,
+        140
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/store.py"
+        }
+      ]
+    },
+    {
+      "id": "timestral",
+      "type": "backend",
+      "label": "Timestral-123M",
+      "sublabel": "q10..q90, 2 h, CPU",
+      "pos": [
+        490,
+        140
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/forecast.py"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "type": "backend",
+      "label": "Risk + planner",
+      "sublabel": "P(empty), legal moves",
+      "pos": [
+        720,
+        140
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/risk.py"
+        },
+        {
+          "path": "videplein/planner.py"
+        }
+      ]
+    },
+    {
+      "id": "mistral",
+      "type": "cloud",
+      "label": "Mistral Large 4",
+      "sublabel": "orchestrator, drafter, critic",
+      "brand": "mistral-ai",
+      "pos": [
+        950,
+        140
+      ],
+      "size": [
+        180,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/agent.py"
+        }
+      ]
+    },
+    {
+      "id": "langfuse",
+      "type": "external",
+      "label": "Langfuse",
+      "sublabel": "trace per agent run",
+      "pos": [
+        950,
+        440
+      ],
+      "size": [
+        180,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/tracing.py"
+        }
+      ]
+    },
+    {
+      "id": "validator",
+      "type": "security",
+      "label": "agent.validate",
+      "sublabel": "ids, sizes, donors, 6 stops",
+      "pos": [
+        720,
+        440
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/agent.py"
+        }
+      ]
+    },
+    {
+      "id": "human",
+      "type": "security",
+      "label": "Dispatcher",
+      "sublabel": "types approve <id>",
+      "pos": [
+        490,
+        440
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/approval.py"
+        }
+      ]
+    },
+    {
+      "id": "dryrun",
+      "type": "backend",
+      "label": "Dry run + replay",
+      "sublabel": "what-if on recorded 2 h",
+      "pos": [
+        260,
+        440
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "videplein/simulate.py"
+        }
+      ]
+    },
+    {
+      "id": "dashboard",
+      "type": "frontend",
+      "label": "Streamlit dashboard",
+      "sublabel": "map, plan, backtest, log",
+      "pos": [
+        30,
+        440
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "sources": [
+        {
+          "path": "app.py"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "hf-to-ch",
+      "from": "hf",
+      "to": "clickhouse",
+      "label": "load",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ch-to-ts",
+      "from": "clickhouse",
+      "to": "timestral",
+      "label": "history",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ts-to-plan",
+      "from": "timestral",
+      "to": "planner",
+      "label": "quantiles",
+      "variant": "emphasis"
+    },
+    {
+      "id": "plan-to-llm",
+      "from": "planner",
+      "to": "mistral",
+      "label": "moves",
+      "variant": "emphasis"
+    },
+    {
+      "id": "llm-to-val",
+      "from": "mistral",
+      "to": "validator",
+      "label": "move ids",
+      "variant": "emphasis"
+    },
+    {
+      "id": "llm-to-lf",
+      "from": "mistral",
+      "to": "langfuse",
+      "label": "spans",
+      "variant": "dashed",
+      "labelAt": [
+        1040,
+        326
+      ]
+    },
+    {
+      "id": "val-to-human",
+      "from": "validator",
+      "to": "human",
+      "label": "plan",
+      "variant": "emphasis"
+    },
+    {
+      "id": "human-to-dry",
+      "from": "human",
+      "to": "dryrun",
+      "label": "approve",
+      "variant": "emphasis"
+    },
+    {
+      "id": "dry-to-dash",
+      "from": "dryrun",
+      "to": "dashboard",
+      "label": "what-if"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Held-out week, 28 moments",
+      "items": [
+        "60-min error 1.77 vs 2.27 persistence",
+        "Top-30 flags that emptied: 53% vs 40%"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Guard rails",
+      "items": [
+        "LLM picks ids from a validated list",
+        "Nothing runs without a named human"
+      ]
+    }
+  ]
+}
