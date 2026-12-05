@@ -96,4 +96,71 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 
 ![Animated architecture: Hugging Face to ClickHouse to Timestral to risk and planner to Mistral Large 4, then validator, dispatcher approval, dry run and dashboard; agent runs traced in Langfuse](docs/architecture.gif)
 
-[Still image](docs/architecture.png) · [Interactive version](docs/architecture.html) (open in a browser: pan, zoom, guided views, links to source) · [Archify spec](docs/architecture.archify.json)
+[Still image](docs/architecture.png) · [Interactive version](docs/architecture.html) (open in a browser: pan, zoom, guided views, links to source) · [Archify spec](docs/architecture.archify.json) · [Full experiment notes](docs/EXPERIMENTS.md)
+
+#### Data and model
+
+- **Data:** Vélib' station status from Hugging Face [`angelosaadeh/velib`](https://huggingface.co/datasets/angelosaadeh/velib) (Etalab 2.0), about 95 MB of parquet snapshots plus `stations.csv`, 39 days. `fetch` downloads it into `data/velib/`; `store.py` resamples it to 15-minute steps (last reading per slot). 1,285 stations have usable history.
+- **Model:** [Timestral-123M](https://huggingface.co/mistralai/Timestral-123M) (revision pinned in `videplein/config.py`), zero-shot, no training or fine-tuning, laptop CPU. 14-day context, 2-hour horizon in 15-minute steps, quantiles q10 to q90.
+- **No covariates:** calendar covariates exist (`forecast.timestral(context_index=...)`) but are off. They are 13× slower (64 stations: 1.8 s vs 24.7 s), and the 14-day context already carries the daily cycle. Their effect on accuracy was not measured.
+- **Holdout:** 28 Nov to 5 Dec 2026 (Paris time, end exclusive), after Timestral's release. 28 forecast moments (07:00, 09:00, 12:00 and 17:00 each day), 35,980 station-moment rows. Each forecast sees only data strictly before its moment (`Grid.until`, SQL `ts < origin`).
+- **Calibration:** raw risk understates emptying (3.7% predicted vs 5.8% observed). An isotonic fit on the week before the holdout cuts calibration error from 0.021 to 0.002 (`videplein/calibrate.py`, `results/calibration.json`).
+
+#### ClickHouse
+
+Embedded chDB in `.chdb`, database `vp`, schema in [`videplein/store.py`](videplein/store.py). The history cut is SQL; Timestral runs in Python on the query result, and the Plan tab and the Langfuse trace show the exact SQL.
+
+| Table | Contents |
+| --- | --- |
+| `vp.stations` | `station_id`, name, lat, lon, capacity |
+| `vp.status_15m` | `station_id`, `ts`, bikes, docks: 4,699,769 rows |
+| `vp.forecast_steps` | every quantile per station and step, with run id and model: 287,840 rows from 28 stored forecasts |
+| `vp.risk_60` | P(empty) and P(full) per station and moment, plus the real outcome |
+| `vp.runs` | backtest and evaluation summaries |
+| `vp.action_log` | every proposal, approval, rejection and dry run |
+| `vp.empty_by_hour`, `vp.empty_minutes_daily` | views aggregated for the dashboard |
+
+chDB allows one process per data folder: copy `.chdb` elsewhere to run the evaluation while the dashboard is open.
+
+#### Agents and Langfuse spans
+
+One Langfuse trace per run ([`videplein/agent.py`](videplein/agent.py), [`videplein/tracing.py`](videplein/tracing.py)):
+
+```
+velib-rebalance
+├─ forecast-agent                          code
+│   ├─ clickhouse.status_15m               the SQL
+│   ├─ timestral.forecast                  model, revision, horizon, quantiles
+│   ├─ risk.table
+│   └─ planner.candidates                  every legal move + max size
+├─ orchestrator → orchestrator.plan        Large 4: how many stops, a brief
+├─ drafter → llm.chat [→ llm.chat.retry]   Large 4 picks move ids only
+│   └─ validate-proposal                   code guardrail, 1 retry with the reason
+├─ critic → critic.review                  Large 4, may send back 1 revision
+│   [→ llm.chat.revise → validate-revision]
+└─ planner.assign_trucks                   code: 2 trucks × 3 stops, leave-by time
+```
+
+- Every LLM call records tokens and cost. Reasoning effort: orchestrator low, drafter medium, critic low (`config.REASONING_EFFORT`).
+- One agent run costs about $0.02 to $0.03 and takes 50 to 65 s (16k to 24k tokens at the Large 4 list price of $0.70/M input and $2.10/M output, `config.LLM_PRICES_PER_M`).
+- Evaluation runs go into the Langfuse dataset `videplein-heldout-origins`, one item per holdout moment.
+- Nothing executes without a human typing `approve <id>`, and execution is a dry run ([`videplein/approval.py`](videplein/approval.py)).
+
+<details>
+<summary>Extra datasets we checked (none is in the model yet)</summary>
+
+Each source was checked after the fact on the same 28 holdout moments as a signal check, not by retraining. None has improved the score yet; the list ranks what to try next. A late-published source can still be used if each value is joined only after it was published.
+
+| Source | Finding | Next step |
+| --- | --- | --- |
+| Île-de-France electricity demand (RTE eco2mix), 90-min lag | r = +0.71 with the share of newly at-risk stations; +0.29 after controlling for date, time of day and network state | Strongest candidate, test first |
+| Weather (Open-Meteo, ECMWF IFS) | Rain and temperature track emptying and error, but signs flip after controlling for Sunday and time of day | Test as a covariate |
+| Bike counters (Paris open data, delayed) | Prior-hour count AUC 0.60 to 0.64, vs 0.94 to 0.95 for Timestral's own risk | Lagged input only |
+| Public and school holidays | None in the holdout week, effect not measurable | Add as a known-future flag (cheap) |
+| Daylight | Indistinguishable from commute hours at the 4 clock times | Skip for now |
+| Road traffic loops | AUC about 0.51; occupancy effect gone after matching | Skip |
+| Events (QFAP, OpenAgenda) | Dock-runout gap +0.05 points after controls | Skip |
+| Air quality (CAMS, Les Halles NO2 station) | NO2 and AQI correlations fall to about 0 after controls | Skip |
+| Multimodal traffic cameras | Not tested in depth | Skip |
+
+</details>
