@@ -32,7 +32,9 @@ Keys go in `.env` (never committed): `MISTRAL_API_KEY` (not yet received; `OPENA
 | Live mode from today's feed | `live.py` | Paris open data copy, 1,525 stations, about 40 min behind; the official Velib' feed returns HTTP 403 |
 | Dashboard | `app.py` | runs end to end: forecast map, reveal, agent proposal, approval, what-if, backtest, action log |
 
-Honest agent result (gpt-4.1 standing in for Mistral): against the plain greedy rule, the LLM left stations empty 47 more station-minutes per moment (95% CI 13 to 86) and had 21 fewer no-free-dock minutes (95% CI 8 to 35). 4 of 28 plans were still invalid after the retry and counted as no moves; the retry fixed 6 of 10 rejected first answers.
+Latest agent result (Mistral Large 4, 15:07): Large 4 run at 15:07 after the reliability fix: all 28 moments got a valid plan (0 errors; 3 drafts rejected, all 3 fixed by the retry; 87 calls). Against greedy the agents left 27.3 more zero-bike station-minutes per moment (95% CI 7.0 to 53.0; better on 2, worse on 10, tied on 16), down from +85.2 before the fix, and 18.2 fewer no-free-dock minutes (95% CI 5.9 to 33.2; better on 8, never worse). Both emptied donors for 105 minutes.
+
+Earlier agent result (gpt-4.1 standing in for Mistral): against the plain greedy rule, the LLM left stations empty 47 more station-minutes per moment (95% CI 13 to 86) and had 21 fewer no-free-dock minutes (95% CI 8 to 35). 4 of 28 plans were still invalid after the retry and counted as no moves; the retry fixed 6 of 10 rejected first answers.
 
 ## Remaining
 

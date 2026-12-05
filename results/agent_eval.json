@@ -30,77 +30,55 @@
     },
     "llm": {
       "cases": 28,
-      "moves": 144,
-      "bikes": 580,
-      "zero_bike_min": 237855,
-      "no_dock_min": 125145,
-      "donor_emptied_min": 90,
-      "llm_calls": 38,
-      "retries": 10,
-      "fixed_by_retry": 6,
+      "moves": 152,
+      "bikes": 614,
+      "zero_bike_min": 237300,
+      "no_dock_min": 125220,
+      "donor_emptied_min": 105,
+      "llm_calls": 87,
+      "retries": 3,
+      "fixed_by_retry": 3,
       "status": {
-        "proposed": 24,
-        "invalid": 4
+        "proposed": 28
       },
-      "counted_as_none": 4,
-      "invalid_cases": [
-        {
-          "origin": "2026-11-28 17:00:00+01:00",
-          "status": "invalid",
-          "reason": "Ramponeau - Belleville would give more than its 5 spare bikes"
-        },
-        {
-          "origin": "2026-12-02 09:00:00+01:00",
-          "status": "invalid",
-          "reason": "Batignolles - Rome would give more than its 3 spare bikes"
-        },
-        {
-          "origin": "2026-12-03 12:00:00+01:00",
-          "status": "invalid",
-          "reason": "Didot - Mariniers would give more than its 6 spare bikes"
-        },
-        {
-          "origin": "2026-12-04 07:00:00+01:00",
-          "status": "invalid",
-          "reason": "Place de Passy is served twice"
-        }
-      ]
+      "counted_as_none": 0,
+      "invalid_cases": []
     }
   },
   "paired": {
     "llm_minus_greedy": {
       "zero_bike_min": {
-        "mean_per_origin": 47.1,
+        "mean_per_origin": 27.3,
         "ci95": [
-          12.9,
-          85.7
+          7.0,
+          53.0
         ],
-        "total": 1320,
-        "a_lower": 10,
-        "a_higher": 16,
-        "tied": 2
+        "total": 765,
+        "a_lower": 2,
+        "a_higher": 10,
+        "tied": 16
       },
       "no_dock_min": {
-        "mean_per_origin": -20.9,
+        "mean_per_origin": -18.2,
         "ci95": [
-          -35.4,
-          -8.0
+          -33.2,
+          -5.9
         ],
-        "total": -585,
-        "a_lower": 9,
-        "a_higher": 1,
-        "tied": 18
+        "total": -510,
+        "a_lower": 8,
+        "a_higher": 0,
+        "tied": 20
       },
       "donor_emptied_min": {
-        "mean_per_origin": -0.5,
+        "mean_per_origin": 0.0,
         "ci95": [
-          -1.6,
+          0.0,
           0.0
         ],
-        "total": -15,
-        "a_lower": 1,
+        "total": 0,
+        "a_lower": 0,
         "a_higher": 0,
-        "tied": 27
+        "tied": 28
       }
     },
     "greedy_minus_none": {
@@ -140,37 +118,37 @@
     },
     "llm_minus_none": {
       "zero_bike_min": {
-        "mean_per_origin": -190.2,
+        "mean_per_origin": -210.0,
         "ci95": [
-          -240.0,
-          -142.0
+          -245.9,
+          -174.1
         ],
-        "total": -5325,
-        "a_lower": 24,
+        "total": -5880,
+        "a_lower": 28,
         "a_higher": 0,
-        "tied": 4
+        "tied": 0
       },
       "no_dock_min": {
-        "mean_per_origin": -25.2,
+        "mean_per_origin": -22.5,
         "ci95": [
-          -43.4,
-          -10.2
+          -40.7,
+          -8.0
         ],
-        "total": -705,
+        "total": -630,
         "a_lower": 10,
         "a_higher": 0,
         "tied": 18
       },
       "donor_emptied_min": {
-        "mean_per_origin": 3.2,
+        "mean_per_origin": 3.8,
         "ci95": [
-          0.5,
-          6.4
+          1.1,
+          7.5
         ],
-        "total": 90,
+        "total": 105,
         "a_lower": 0,
-        "a_higher": 4,
-        "tied": 24
+        "a_higher": 5,
+        "tied": 23
       }
     }
   },
@@ -182,28 +160,28 @@
   },
   "replay_caveat": "A delivery shifts the station's recorded curve (capped at capacity), a pickup lowers the donor's (floored at 0). Riders who would have taken the extra bikes are not modelled, so this counts slots with zero bikes, not lost trips.",
   "llm_invalid_rule": "an LLM plan still invalid after the one retry, or an API error, counts as no moves",
-  "llm_model": "openai:gpt-4.1",
+  "llm_model": "mistral-large-4",
   "forecast_model": "mistralai/Timestral-123M",
   "stations_on_grid": 1285,
-  "started_utc": "2026-12-05T04:50:30+00:00",
+  "started_utc": "2026-12-05T13:27:33+00:00",
   "langfuse": {
     "dataset": "videplein-heldout-origins",
-    "run_label": "eval 2026-12-05 04:50Z",
+    "run_label": "eval 2026-12-05 13:27Z",
     "runs": {
       "none": {
         "items": 28,
-        "experiment_id": "9e0ef3e8031971da",
-        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=9e0ef3e8031971da"
+        "experiment_id": "5bdcac651297e8f9",
+        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=5bdcac651297e8f9"
       },
       "greedy": {
         "items": 28,
-        "experiment_id": "721d7c0914ade87b",
-        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=721d7c0914ade87b"
+        "experiment_id": "c2834154e8b05a96",
+        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=c2834154e8b05a96"
       },
       "llm": {
         "items": 28,
-        "experiment_id": "daba53e6440abaa3",
-        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=daba53e6440abaa3"
+        "experiment_id": "1e84f4d9c5fc9d4b",
+        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=1e84f4d9c5fc9d4b"
       }
     }
   }

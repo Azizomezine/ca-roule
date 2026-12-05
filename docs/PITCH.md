@@ -39,7 +39,7 @@ Click "Langfuse trace": one trace per run, one span per agent, every prompt, eve
 Evaluation tab:
 - Held-out week (28 Nov to 4 Dec, after Timestral's release), 28 moments, pass line written in PROTOCOL.md before the run: of the top 30 stations flagged at each moment, 446 of 840 really emptied within the hour, against 336 for "bikes stay the same", 205 for "same time last week" and 58 for random. Error at 60 minutes is 0.78 of the persistence baseline (95% CI 0.73 to 0.85).
 - Calibration: raw risk scores understate emptying (3.7% predicted vs 5.8% observed); an isotonic fit on the week before cuts calibration error from 0.021 to 0.002.
-- The miss, said plainly: on the same 28 moments the language-model planner left more stations empty than a plain greedy rule. Update this line with the latest Large 4 evaluation numbers before recording.
+- The miss, said plainly: on the same 28 moments the Large 4 agents still leave slightly more empty-station minutes than a plain greedy rule (+27 per moment, down from +85 before we gave them the greedy plan as a floor), but they relieve full stations better (18 fewer no-dock minutes per moment) and produced a valid plan at all 28 moments.
 
 ## 7. What we built today (15 s)
 
