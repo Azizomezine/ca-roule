@@ -67,6 +67,20 @@ uv run python -m videplein log
 - Each forecast sees only data strictly before its moment (`Grid.until`). The held-out week (28 Nov to 5 Dec 2026) postdates Timestral's release, and the metrics and pass line were written in `PROTOCOL.md` before the first full run.
 - The what-if replay is an approximation, stated in the UI: a delivery shifts the station's recorded curve, it does not model riders who would have taken the extra bikes. Donor minutes emptied by the plan are counted, not hidden.
 
+## Built during the event
+
+The organizers allow code written before hacking started (10:30, 5 Dec 2026) if teams say what is new. Before 10:30: the data loader, Timestral batch forecast, risk table, planner, single-call agent with validator, approval gate, what-if replay, backtest, calibration, three-arm evaluation (with a gpt-4.1 stand-in) and the dashboard design. From the git history since 10:30:
+
+| Time | Change |
+|---|---|
+| 10:56 to 11:17 | Dashboard rebuilt to the design: replay, plan and approve, evaluation, live, action log; reject with a reason; run id pinning |
+| 13:23 | Multi-agent run on Mistral Large 4: forecast agent, orchestrator, drafter, critic, each its own Langfuse span, shown in the Plan tab |
+| 13:30 | Cost per run (Large 4 list price), reasoning effort per role, evaluation runs all four roles |
+| 13:40 | Agent traces are public links |
+| 13:54 | Forecast range next to each truck move: median and q10 to q90, bikes needed in each case |
+
+Demo script in the organizers' order: [docs/PITCH.md](docs/PITCH.md).
+
 ## Layout
 
 | File | Job |
