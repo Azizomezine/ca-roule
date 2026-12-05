@@ -1,0 +1,82 @@
+[
+ {
+  "stationcode": "40001",
+  "name": "Hôpital Mondor",
+  "is_installed": "OUI",
+  "capacity": 28,
+  "numdocksavailable": 14,
+  "numbikesavailable": 14,
+  "mechanical": 3,
+  "ebike": 11,
+  "is_renting": "OUI",
+  "is_returning": "OUI",
+  "duedate": "2026-12-05T04:04:14+00:00",
+  "coordonnees_geo": {
+   "lon": 2.4537451531298,
+   "lat": 48.798922410229
+  },
+  "nom_arrondissement_communes": "Créteil",
+  "code_insee_commune": "94028",
+  "station_opening_hours": null
+ },
+ {
+  "stationcode": "32304",
+  "name": "Charcot - Benfleet",
+  "is_installed": "OUI",
+  "capacity": 28,
+  "numdocksavailable": 10,
+  "numbikesavailable": 20,
+  "mechanical": 16,
+  "ebike": 4,
+  "is_renting": "OUI",
+  "is_returning": "OUI",
+  "duedate": "2026-12-05T04:04:23+00:00",
+  "coordonnees_geo": {
+   "lon": 2.440523876268,
+   "lat": 48.878370277021
+  },
+  "nom_arrondissement_communes": "Romainville",
+  "code_insee_commune": "93063",
+  "station_opening_hours": null
+ },
+ {
+  "stationcode": "14111",
+  "name": "Cassini - Denfert-Rochereau",
+  "is_installed": "OUI",
+  "capacity": 25,
+  "numdocksavailable": 22,
+  "numbikesavailable": 3,
+  "mechanical": 1,
+  "ebike": 2,
+  "is_renting": "OUI",
+  "is_returning": "OUI",
+  "duedate": "2026-12-05T04:01:20+00:00",
+  "coordonnees_geo": {
+   "lon": 2.3360354080796,
+   "lat": 48.837525839067
+  },
+  "nom_arrondissement_communes": "Paris",
+  "code_insee_commune": "75056",
+  "station_opening_hours": null
+ },
+ {
+  "stationcode": "7005",
+  "name": "Raspail - Bac",
+  "is_installed": "OUI",
+  "capacity": 52,
+  "numdocksavailable": 52,
+  "numbikesavailable": 0,
+  "mechanical": 0,
+  "ebike": 0,
+  "is_renting": "NON",
+  "is_returning": "NON",
+  "duedate": "2026-12-05T03:57:26+00:00",
+  "coordonnees_geo": {
+   "lon": 2.3256602883339,
+   "lat": 48.855628721101
+  },
+  "nom_arrondissement_communes": "Paris",
+  "code_insee_commune": "75056",
+  "station_opening_hours": null
+ }
+]
