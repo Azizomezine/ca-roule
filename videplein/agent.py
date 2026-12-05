@@ -293,6 +293,8 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
 
     with tracer.observe("agent", "velib-rebalance", input={"action_id": action_id, "origin": str(origin),
                                                                      **(context or {})}) as root:
+        if C.PUBLIC_TRACES:
+            tracer.make_public()
         with tracer.observe("agent", "forecast-agent") as fa:
             if snap is None:
                 with tracer.observe("tool", "clickhouse.status_15m") as obs:

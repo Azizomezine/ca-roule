@@ -60,6 +60,9 @@ OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1")  # test stand-in only, 
 REASONING_EFFORT = {role: os.environ.get(f"MISTRAL_EFFORT_{role.upper()}", default)
                     for role, default in (("orchestrator", "low"), ("drafter", "medium"), ("critic", "low"))}
 
+# Agent traces are public links so judges can open them without a Langfuse account.
+PUBLIC_TRACES = os.environ.get("VP_PUBLIC_TRACES", "1") == "1"
+
 # USD per million tokens (input, output). Mistral Large 4 from docs.mistral.ai/models/mistral-large-4-0,
 # read 5 Dec 2026. LLM_PRICE_IN_PER_M / LLM_PRICE_OUT_PER_M override for any model.
 LLM_PRICES_PER_M = {"mistral-large-4": (0.70, 2.10), "mistral-large-4-0": (0.70, 2.10)}

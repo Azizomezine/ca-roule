@@ -36,6 +36,11 @@ class Tracer:
         with self.client.start_as_current_observation(as_type=as_type, name=name, **kwargs) as obs:
             yield obs
 
+    def make_public(self) -> None:
+        """Anyone with the trace link can open it without a Langfuse login (judges, teammates)."""
+        if self.client:
+            self.client.set_current_trace_as_public()
+
     def trace_id(self) -> str | None:
         return self.client.get_current_trace_id() if self.client else None
 
