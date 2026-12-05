@@ -374,10 +374,10 @@ function traceLink(A, label) {
 }
 function attemptsList(A) {
   if (S.llm === "none") return `<ul class="attempts"><li><span class="who">Code only</span><span>Greedy rule: highest risk first, nearest donor, each station once. No language model, no trace.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}valid</span></li></ul>`;
-  const model = S.llm === "mistral" ? "Mistral Large 4" : "gpt-4.1";
+  const model = S.llm === "mistral" ? `Mistral Large 4 ${fixture("preview: gpt-4.1 answer")}` : "gpt-4.1";
   const rows = A.rejected.map((r, i) => `<li><span class="who">Attempt ${i + 1}</span><span>${model} answered; <b>validator rejected</b>: ${esc(r)}. The model was told why.</span><span class="st" style="color:var(--err-ink)">${icon("x", 14)}rejected</span></li>`);
   if (A.status === "proposed") rows.push(`<li><span class="who">Attempt ${A.attempts}</span><span>${model} answered; validator: ${A.moves.length} of ${A.moves.length} moves legal, no station twice, no donor overdrawn.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}passed</span></li>`);
-  return `<ul class="attempts">${rows.join("")}</ul><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:4px"><span class="approx" style="margin:0">One trace per run; it holds ${A.attempts === 1 ? "the call and its check" : "both calls and both checks"}.</span>${traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace")}</div>`;
+  return `<ul class="attempts">${rows.join("")}</ul><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:4px"><span class="approx" style="margin:0">One trace per run; it holds ${A.attempts === 1 ? "the call and its check" : "both calls and both checks"}.</span>${S.llm === "mistral" ? `<span class="approx" style="margin:0">Trace link hidden: the only trace is the gpt-4.1 run</span>` : traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace")}</div>`;
 }
 function routes(A) {
   return A.trucks.map(t => {
