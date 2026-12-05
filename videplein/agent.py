@@ -53,6 +53,82 @@ RETRY = ("The validator rejected your previous answer: {reason}. Nothing was dis
          "move ids from the candidate list above and respecting every rule.")
 
 
+ORCHESTRATOR = (
+    "ROLE: orchestrator. You lead a small team that keeps Velib' stations in Paris from running "
+    "empty. A forecast agent has already run Timestral on every station and listed the legal truck "
+    f"moves. You do not pick moves. You decide how many of the {BUDGET} available truck stops to use "
+    "this hour and write a short brief for the drafter, who picks the moves, and the critic, who "
+    "checks them. Use fewer stops when few stations are at real risk. Answer with one JSON object: "
+    '{"max_moves": <integer 1 to ' + str(BUDGET) + '>, "brief": "<two sentences: what matters most '
+    'this hour and what the critic should watch for>"}.'
+)
+
+CRITIC = (
+    "ROLE: critic. You check a drafted Velib' truck plan against the forecast before a human sees "
+    "it. Every number was computed by code. Flag only concrete problems, naming the move id: a "
+    "receiver whose to_p_empty_60 is low (below 0.3) while a riskier receiver is left out, a donor "
+    "that would be left nearly empty (from_bikes_now minus bikes below 3), a distance above 2,000 m "
+    "when a nearer donor exists, or a rationale that does not mention the uncertainty. You cannot "
+    'approve or execute anything. Answer with one JSON object: {"verdict": "pass" | "revise", '
+    '"concerns": ["<move id>: <problem>", ...]}. Use "pass" with an empty list when nothing is wrong.'
+)
+
+REVISE = ("The critic reviewed your validated plan and asked for a revision: {concerns}. Nothing was "
+          "dispatched. Answer again with one JSON object in the same format, fixing these points and "
+          "respecting every rule.")
+
+
+def stub_orchestrator(messages: list[dict]) -> tuple[str, dict]:
+    """Offline orchestrator: use every stop."""
+    return json.dumps({"max_moves": BUDGET, "brief": "Offline plan: use every stop, riskiest stations "
+                       "first."}), {"input": 0, "output": 0}
+
+
+def stub_critic(messages: list[dict]) -> tuple[str, dict]:
+    """Offline critic: passes the validated plan unchanged."""
+    return json.dumps({"verdict": "pass", "concerns": []}), {"input": 0, "output": 0}
+
+
+def read_brief(raw: str) -> dict:
+    """The orchestrator's answer, clamped. An unreadable answer falls back to the full budget."""
+    try:
+        d = json.loads(raw)
+        n = d.get("max_moves")
+        if not isinstance(n, int) or isinstance(n, bool):
+            raise ValueError("max_moves is not an integer")
+        return {"max_moves": max(1, min(BUDGET, n)), "brief": str(d.get("brief", ""))[:400], "fallback": False}
+    except (ValueError, AttributeError, json.JSONDecodeError) as e:
+        return {"max_moves": BUDGET, "brief": f"Orchestrator answer unreadable ({e}); full budget used.",
+                "fallback": True}
+
+
+def read_review(raw: str) -> dict:
+    try:
+        d = json.loads(raw)
+        verdict = d.get("verdict")
+        concerns = [str(c)[:200] for c in d.get("concerns", []) if c][:6]
+        if verdict not in ("pass", "revise"):
+            raise ValueError(f"verdict {verdict!r}")
+        return {"verdict": verdict if concerns or verdict == "pass" else "pass", "concerns": concerns}
+    except (ValueError, AttributeError, TypeError, json.JSONDecodeError) as e:
+        return {"verdict": "unreadable", "concerns": [f"critic answer unreadable ({e})"]}
+
+
+def critic_view(proposal: dict) -> dict:
+    keep = ("move_id", "bikes", "kind", "from_name", "from_bikes_now", "from_spare", "from_p_full_60",
+            "to_name", "to_bikes_now", "to_p_empty_60", "to_minutes_to_empty", "distance_m")
+    return {"moves": [{k: m[k] for k in keep if k in m} for m in proposal["moves"]],
+            "rationale": proposal["rationale"], "confidence": proposal["confidence"]}
+
+
+def cost_usd(usage: dict) -> float | None:
+    """Cost of one call from per-million-token prices in the environment, None when unset."""
+    pin, pout = os.environ.get("LLM_PRICE_IN_PER_M"), os.environ.get("LLM_PRICE_OUT_PER_M")
+    if not (pin and pout):
+        return None
+    return usage.get("input", 0) * float(pin) / 1e6 + usage.get("output", 0) * float(pout) / 1e6
+
+
 def prompt_view(cands: list[dict]) -> list[dict]:
     """What the model sees of each candidate: everything except the routing coordinates."""
     return [{k: v for k, v in c.items() if k not in planner.COORD_KEYS} for c in cands]
@@ -103,7 +179,7 @@ def default_llm() -> tuple[LLM, str]:
     return stub_llm, "stub-greedy"
 
 
-def validate(raw: str, cands: list[dict]) -> tuple[dict | None, str | None]:
+def validate(raw: str, cands: list[dict], budget: int = BUDGET) -> tuple[dict | None, str | None]:
     """Guardrail. Returns (proposal, None) or (None, reason)."""
     try:
         data = json.loads(raw)
@@ -129,8 +205,8 @@ def validate(raw: str, cands: list[dict]) -> tuple[dict | None, str | None]:
         moves.append({**c, "bikes": b})
     if not moves:
         return None, "no moves proposed"
-    if len(moves) > BUDGET:
-        return None, f"{len(moves)} moves exceed the budget of {BUDGET}"
+    if len(moves) > budget:
+        return None, f"{len(moves)} moves exceed the budget of {budget}"
     if data.get("confidence") not in ("low", "medium", "high"):
         return None, "confidence must be low, medium or high"
     return {
@@ -168,75 +244,146 @@ def snapshot(grid: Grid, stations: pd.DataFrame, origin: pd.Timestamp) -> Snapsh
 
 def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | None = None,
             llm: LLM | None = None, llm_name: str | None = None, allow_untraced: bool = False,
-            snap: Snapshot | None = None, context: dict | None = None) -> dict:
-    """One agent run at `origin`. Returns {"id", "status", "attempts", ...}. Never executes anything.
+            snap: Snapshot | None = None, context: dict | None = None,
+            orchestrator_llm: LLM | None = None, critic_llm: LLM | None = None) -> dict:
+    """One multi-agent run at `origin`. Returns {"id", "status", "attempts", ...}. Never executes anything.
 
-    If the validator rejects the model's answer, the model gets one more call with its own
-    answer and the exact rejection appended (C.LLM_MAX_ATTEMPTS calls at most). The run is
-    logged `invalid` only if that retry fails too. `context` is added to the trace input
-    (the evaluation tags its runs with it)."""
+    Roles, each its own Langfuse span: the forecast agent (ClickHouse history, Timestral, risk,
+    legal moves; code, no language model), the orchestrator (sets how many stops to use and
+    briefs the others), the drafter (picks moves; validator-checked, one retry with the exact
+    rejection), and the critic (checks the validated plan against the forecast; may send it back
+    once). A human approves after that (approval.py).
+
+    When `llm` is passed explicitly (tests, evaluation), the orchestrator and critic default to
+    offline stubs unless their own callables are passed. With no `llm`, every role uses
+    `default_llm()`. `context` is added to the trace input."""
     require(tracer, allow_untraced)
     if llm is None:
         llm, llm_name = default_llm()
+        orchestrator_llm = orchestrator_llm or (llm if llm is not stub_llm else stub_orchestrator)
+        critic_llm = critic_llm or (llm if llm is not stub_llm else stub_critic)
+    orchestrator_llm, critic_llm = orchestrator_llm or stub_orchestrator, critic_llm or stub_critic
     action_id = uuid.uuid4().hex[:8]
+    tokens = {"input": 0, "output": 0}
+    costs: list[float | None] = []
+    reasons: list[str] = []
+    attempt = 0
+
+    def call(role: str, name: str, fn: LLM, messages: list[dict], **meta) -> str:
+        with tracer.observe("generation", name, model=llm_name, input=messages, metadata={"role": role, **meta}) as gen:
+            try:
+                raw, usage = fn(messages)
+            except Exception as e:  # tell the dashboard which call failed and why the earlier one was refused
+                e.attempt, e.rejected_reasons, e.action_id = max(attempt, 1), list(reasons), action_id
+                e.stage, e.trace_id = role, tracer.trace_id()
+                raise
+            usage = {"input": int(usage.get("input", 0)), "output": int(usage.get("output", 0))}
+            c = cost_usd(usage)
+            costs.append(c)
+            tokens["input"] += usage["input"]
+            tokens["output"] += usage["output"]
+            gen.update(output=raw, usage_details=usage, **({"cost_details": {"total": c}} if c is not None else {}))
+        return raw
+
     with tracer.observe("agent", "velib-rebalance", input={"action_id": action_id, "origin": str(origin),
                                                                      **(context or {})}) as root:
-        if snap is None:
-            with tracer.observe("tool", "clickhouse.status_15m") as obs:
-                grid = grid if grid is not None else store.matrix()
-                stations = store.stations()
-                obs.update(output={"stations": int(len(grid.station_ids)), "slots": int(len(grid.index))})
-        with tracer.observe("tool", "timestral.forecast", input={"model": C.MODEL_ID, "horizon_min": C.HORIZON * 15,
-                                                                  "context_days": C.CONTEXT_DAYS,
-                                                                  "cached": snap is not None}) as obs:
-            snap = snap or snapshot(grid, stations, origin)
-            obs.update(output={"stations_forecast": int(len(snap.risk))})
-        with tracer.observe("tool", "risk.table") as obs:
-            top = planner.receivers(snap.risk)
-            obs.update(output=top[["name", "bikes_now", "p_empty_60", "minutes_to_empty"]].round(2).to_dict("records"))
-        with tracer.observe("tool", "planner.candidates") as obs:
-            cands = snap.candidates
-            obs.update(output={"candidates": len(cands)})
-        messages = [
-            {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": f"Time: {origin.tz_convert(C.TZ):%A %d %B %H:%M} (Paris).\n"
-                                        f"{CANDS_MARKER}{json.dumps(prompt_view(cands))}"},
-        ]
-        proposal, reasons, raw = None, [], ""
-        for attempt in range(1, C.LLM_MAX_ATTEMPTS + 1):
-            if attempt > 1:  # one more call, with the model's own answer and the exact rejection
-                messages = messages + [{"role": "assistant", "content": raw},
-                                       {"role": "user", "content": RETRY.format(reason=reasons[-1])}]
-            name = "llm.chat" if attempt == 1 else "llm.chat.retry"
-            with tracer.observe("generation", name, model=llm_name, input=messages,
-                                metadata={"attempt": attempt}) as gen:
-                try:
-                    raw, usage = llm(messages)
-                except Exception as e:  # tell the dashboard which call failed and why the earlier one was refused
-                    e.attempt, e.rejected_reasons, e.action_id = attempt, list(reasons), action_id
-                    e.trace_id = tracer.trace_id()
-                    raise
-                gen.update(output=raw, usage_details=usage)
-            with tracer.observe("guardrail", "validate-proposal", input=raw, metadata={"attempt": attempt}) as obs:
-                proposal, reason = validate(raw, cands)
-                obs.update(output=proposal or {"rejected": reason})
-            if proposal is not None:
-                break
-            reasons.append(reason)
+        with tracer.observe("agent", "forecast-agent") as fa:
+            if snap is None:
+                with tracer.observe("tool", "clickhouse.status_15m") as obs:
+                    grid = grid if grid is not None else store.matrix()
+                    stations = store.stations()
+                    obs.update(output={"stations": int(len(grid.station_ids)), "slots": int(len(grid.index))})
+            with tracer.observe("tool", "timestral.forecast", input={"model": C.MODEL_ID, "horizon_min": C.HORIZON * 15,
+                                                                      "context_days": C.CONTEXT_DAYS,
+                                                                      "cached": snap is not None}) as obs:
+                snap = snap or snapshot(grid, stations, origin)
+                obs.update(output={"stations_forecast": int(len(snap.risk))})
+            with tracer.observe("tool", "risk.table") as obs:
+                top = planner.receivers(snap.risk)
+                top_view = top[["name", "bikes_now", "p_empty_60", "minutes_to_empty"]].round(2)
+                obs.update(output=top_view.to_dict("records"))
+            with tracer.observe("tool", "planner.candidates") as obs:
+                cands = snap.candidates
+                obs.update(output={"candidates": len(cands)})
+            fa.update(output={"stations_forecast": int(len(snap.risk)), "candidates": len(cands)})
+
+        when = f"Time: {origin.tz_convert(C.TZ):%A %d %B %H:%M} (Paris).\n"
+        with tracer.observe("agent", "orchestrator") as orch:
+            r = snap.risk
+            summary = {"stations": int(len(r)),
+                       "p_empty_60_above_0.5": int((r.p_empty_60 > 0.5).sum()),
+                       "p_full_60_above_0.5": int((r.p_full_60 > 0.5).sum()) if "p_full_60" in r else None,
+                       "legal_moves": len(cands),
+                       "riskiest_receivers": top_view.head(10).replace({np.nan: None}).to_dict("records")}
+            raw = call("orchestrator", "orchestrator.plan", orchestrator_llm,
+                       [{"role": "system", "content": ORCHESTRATOR},
+                        {"role": "user", "content": when + "Forecast agent summary (JSON):\n" + json.dumps(summary)}])
+            plan = read_brief(raw)
+            orch.update(output=plan)
+
+        with tracer.observe("agent", "drafter") as dr:
+            messages = [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": when + f"Orchestrator brief: {plan['brief']} Use at most "
+                                            f"{plan['max_moves']} moves.\n"
+                                            f"{CANDS_MARKER}{json.dumps(prompt_view(cands))}"},
+            ]
+            proposal, raw = None, ""
+            for attempt in range(1, C.LLM_MAX_ATTEMPTS + 1):
+                if attempt > 1:  # one more call, with the model's own answer and the exact rejection
+                    messages = messages + [{"role": "assistant", "content": raw},
+                                           {"role": "user", "content": RETRY.format(reason=reasons[-1])}]
+                raw = call("drafter", "llm.chat" if attempt == 1 else "llm.chat.retry", llm, messages, attempt=attempt)
+                with tracer.observe("guardrail", "validate-proposal", input=raw, metadata={"attempt": attempt}) as obs:
+                    proposal, reason = validate(raw, cands, plan["max_moves"])
+                    obs.update(output=proposal or {"rejected": reason})
+                if proposal is not None:
+                    break
+                reasons.append(reason)
+            dr.update(output=proposal or {"rejected": reasons})
+
+        review = None
+        if proposal is not None:
+            with tracer.observe("agent", "critic") as cr:
+                raw_review = call("critic", "critic.review", critic_llm,
+                                  [{"role": "system", "content": CRITIC},
+                                   {"role": "user", "content": when + "Drafted plan (JSON):\n"
+                                                               + json.dumps(critic_view(proposal))}])
+                review = read_review(raw_review) | {"revised": False}
+                if review["verdict"] == "revise":
+                    revised_raw = call("drafter", "llm.chat.revise", llm,
+                                       messages + [{"role": "assistant", "content": raw},
+                                                   {"role": "user", "content": REVISE.format(
+                                                       concerns="; ".join(review["concerns"]))}])
+                    with tracer.observe("guardrail", "validate-revision", input=revised_raw) as obs:
+                        revised, why = validate(revised_raw, cands, plan["max_moves"])
+                        obs.update(output=revised or {"rejected": why})
+                    if revised is not None:
+                        proposal, review["revised"] = revised, True
+                    else:
+                        review["revision_rejected"] = why
+                cr.update(output=review)
+
+        known = [c for c in costs if c is not None]
+        run_cost = round(sum(known), 6) if known and len(known) == len(costs) else None
+        agents = {"forecast_agent": {"model": C.MODEL_ID, "candidates": len(cands)},
+                  "orchestrator": plan, "critic": review}
         trace_id = tracer.trace_id()
         if proposal is None:
             store.log_event(action_id, "invalid", "guardrail", {"reason": reasons[-1], "reasons": reasons,
                                                                 "attempts": attempt, "raw": raw[:600],
-                                                                "trace_id": trace_id})
+                                                                "agents": agents, "tokens": tokens,
+                                                                "cost_usd": run_cost, "trace_id": trace_id})
             result = {"id": action_id, "status": "invalid", "reason": reasons[-1], "reasons": reasons,
-                      "attempts": attempt, "llm_model": llm_name, "trace_id": trace_id,
-                      "trace_url": tracer.trace_url(trace_id)}
+                      "attempts": attempt, "llm_model": llm_name, "agents": agents, "tokens": tokens,
+                      "cost_usd": run_cost, "trace_id": trace_id, "trace_url": tracer.trace_url(trace_id)}
         else:
             with tracer.observe("tool", "planner.assign_trucks") as obs:
                 trucks = planner.assign_trucks(proposal["moves"], origin)
                 obs.update(output=trucks)
             proposal |= {"origin": str(origin), "llm_model": llm_name, "forecast_model": C.MODEL_ID,
                          "attempts": attempt, "rejected_reasons": reasons, "trucks": trucks,
+                         "agents": agents, "tokens": tokens, "cost_usd": run_cost,
                          "truck_assumptions": planner.truck_assumptions(),
                          "trace_id": trace_id, "trace_url": tracer.trace_url(trace_id)}
             store.log_event(action_id, "proposed", f"agent:{llm_name}", proposal)

@@ -567,6 +567,33 @@ def whatif(res, origin):
     return _whatif(origin, json.dumps(res["moves"], sort_keys=True, default=str))
 
 
+def agents_block(res):
+    """Who did what in this run: forecast agent, orchestrator, drafter, critic, then the human."""
+    import html
+
+    ag = res.get("agents")
+    if not ag:
+        return
+    fa, orch, crit = ag.get("forecast_agent") or {}, ag.get("orchestrator") or {}, ag.get("critic")
+    rows = [f"<b>Forecast agent</b> (code, {html.escape(str(fa.get('model', 'Timestral')))}): "
+            f"{fa.get('candidates', '?')} legal moves",
+            f"<b>Orchestrator</b>: use {orch.get('max_moves', '?')} stops. "
+            f"“{html.escape(orch.get('brief', ''))}”" + (" (fallback)" if orch.get("fallback") else ""),
+            f"<b>Drafter</b>: {len(res.get('moves') or [])} moves, attempt {res.get('attempts', '?')}"]
+    if crit:
+        verdict = {"pass": "passed the plan", "revise": "asked for a revision",
+                   "unreadable": "answer unreadable"}.get(crit.get("verdict"), crit.get("verdict"))
+        extra = ("; revision accepted" if crit.get("revised") else
+                 f"; revision rejected: {html.escape(crit['revision_rejected'])}" if crit.get("revision_rejected") else "")
+        concerns = "".join(f"<br>· {html.escape(c)}" for c in crit.get("concerns") or [])
+        rows.append(f"<b>Critic</b>: {verdict}{extra}{concerns}")
+    rows.append("<b>You</b>: approve or reject below. Nothing moves without it.")
+    tok = res.get("tokens") or {}
+    cost = f", ${res['cost_usd']:.4f}" if res.get("cost_usd") is not None else ""
+    rows.append(f"<span class='muted'>{tok.get('input', 0):,} tokens in, {tok.get('output', 0):,} out{cost}</span>")
+    st.markdown("<div class='att'>" + "<br>→ ".join(rows) + "</div>", unsafe_allow_html=True)
+
+
 def plan_card(res, origin, risk_df):
     pid = res["id"]
     status = store().status(pid)
@@ -592,6 +619,7 @@ def plan_card(res, origin, risk_df):
             n = len(res["moves"])
             st.markdown(f"<div class='att'>✓ <b>Attempt {res['attempts']}</b>: {short} answered; validator: {n} of "
                         f"{n} moves legal, no receiver twice, no donor overdrawn.</div>", unsafe_allow_html=True)
+        agents_block(res)
         if res.get("trace_url"):
             st.markdown(f"<div class='muted'>One trace per run; it holds every call and every check. "
                         f"<a href='{res['trace_url']}' target='_blank'>Langfuse trace</a> (sign-in needed)</div>",
