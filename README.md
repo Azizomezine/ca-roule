@@ -45,7 +45,22 @@ Open the Local URL printed by Streamlit and choose **Replay last week**. The dow
 
 ### Daily forecast storage
 
-Set the ClickHouse connection in `.env` to use the shared service. These commands create the hourly schema, bootstrap it from downloaded snapshots and replay a historical 04:00 Paris origin.
+By default everything runs on embedded chDB in `.chdb`. To use the shared ClickHouse Cloud service instead, set these in `.env` (values from the service's Connect panel) and check the connection:
+
+```bash
+CLICKHOUSE_HOST=<service>.clickhouse.cloud   # leave empty for local chDB
+CLICKHOUSE_PORT=8443
+CLICKHOUSE_USER=...
+CLICKHOUSE_PASSWORD=...
+```
+
+```bash
+uv run python -m videplein check-clickhouse   # prints the server version, creates nothing
+```
+
+`load` against the cloud resamples locally, then uploads day by day; it refuses to run if the cloud history tables already hold data.
+
+These commands create the hourly schema, bootstrap it from downloaded snapshots and replay a historical 04:00 Paris origin.
 
 ```bash
 uv run python -m videplein daily-init
@@ -102,7 +117,7 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 2. **Propose.** [The planner](videplein/planner.py) enumerates legal moves and bike limits. The Large 4 orchestrator, drafter and critic work from those candidates. [The validator](videplein/agent.py) rejects unknown moves, oversize loads, duplicate receivers, overdrawn donors and plans over six stops.
 3. **Approve and replay.** [A named dispatcher](videplein/approval.py) types the exact confirmation phrase. The dry run is logged in ClickHouse. [The replay](videplein/simulate.py) compares the same two hours with and without the approved moves. With tracing configured, Langfuse records the agent calls and validator checks.
 
-**In production:** one Timestral-28M run a day at 04:00 Europe/Paris, a 24-hour forecast for all 1,515 stations in about 5 seconds, alerts grouped into 3-hour blocks, then the same plan, validate and approve loop. Full description, with what is built and what is still to adapt: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+**In production:** one Timestral-28M run a day at 04:00 Europe/Paris, a 24-hour forecast for all 1,515 stations in about 5 seconds, alerts grouped into 3-hour blocks. The forecast side is built in [`videplein/daily.py`](videplein/daily.py) (see [the daily pipeline](#daily-pipeline-timestral-28m) below); the planner and agents still read the 60-minute risk table and are not yet wired to the blocks. Full description: [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
 ### Architecture
 
@@ -120,7 +135,7 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 
 #### ClickHouse
 
-Embedded chDB in `.chdb`, database `vp`, schema in [`videplein/store.py`](videplein/store.py). The history cut is SQL; Timestral runs in Python on the query result, and the Plan tab and the Langfuse trace show the exact SQL.
+Embedded chDB in `.chdb` by default, or ClickHouse Cloud through `clickhouse-connect` when `CLICKHOUSE_HOST` is set (`Store.configured()`). Database `vp`, schema in [`videplein/store.py`](videplein/store.py) and [`videplein/daily.py`](videplein/daily.py). The history cut is SQL; Timestral runs in Python on the query result, and the Plan tab and the Langfuse trace show the exact SQL.
 
 | Table | Contents |
 | --- | --- |
@@ -130,9 +145,24 @@ Embedded chDB in `.chdb`, database `vp`, schema in [`videplein/store.py`](videpl
 | `vp.risk_60` | P(empty) and P(full) per station and moment, plus the real outcome |
 | `vp.runs` | backtest and evaluation summaries |
 | `vp.action_log` | every proposal, approval, rejection and dry run |
+| `vp.velib_hourly` | daily pipeline: last bikes and docks snapshot per station and hour (`ReplacingMergeTree`) |
+| `vp.velib_forecasts` | daily pipeline: one row per `(issued_at, station, horizon)`, `bikes_q05` to `bikes_q95`, `p_empty`, `p_full`, alerts, `actual` (`NULL` when issued) |
+| `vp.velib_forecast_blocks` | view: the 24 hours grouped into eight 3-hour blocks; a block alerts if any of its hours does |
 | `vp.empty_by_hour`, `vp.empty_minutes_daily` | views aggregated for the dashboard |
 
-chDB allows one process per data folder: copy `.chdb` elsewhere to run the evaluation while the dashboard is open.
+chDB allows one process per data folder: copy `.chdb` elsewhere to run the evaluation while the dashboard is open (or point both at ClickHouse Cloud).
+
+#### Daily pipeline (Timestral-28M)
+
+[`videplein/daily.py`](videplein/daily.py), separate from the dashboard's 15-minute, 2-hour replay:
+
+1. **Capture** (`daily-capture`, hourly): reads the official Vélib' GBFS `station_status.json`, keeps `is_installed = 1`, and stamps each snapshot with the end of its hour, so the value for `hh:00` is the last one seen in `[hh-1:00, hh:00)`. `daily-import` bootstraps the same table from the downloaded Hugging Face snapshots.
+2. **Context** (at 04:00): 336 hours (two weeks) per station ending at 04:00. Stations need at least 90% hourly coverage; gaps of up to 2 hours are forward-filled, longer gaps stay missing. Capacity is the median of bikes plus docks.
+3. **Forecast:** `mistralai/Timestral-28M` zero-shot on CPU, 24 hours ahead (05:00 to 04:00), in batches of 256 stations. Quantiles are sorted and clipped to capacity.
+4. **Alerts** (alpha 0.2): empty if q20 ≤ `max(2, 0.1 × capacity)`, full if q80 ≥ `min(capacity − 2, 0.9 × capacity)`. `p_empty` and `p_full` interpolate the quantile curve.
+5. **Store:** `vp.velib_forecasts` and the `vp.velib_forecast_blocks` view. `--at` replays a past 04:00 origin (flagged `is_replay`); a live run refuses to start if no station has data for the latest hour.
+
+Backtest of this setup (16 unseen days, 3-hour blocks, vs "same hour yesterday"): 86% of stations that ran empty were flagged (vs 63%), 78% of full ones (vs 54%), F1 0.74 vs 0.63 empty and 0.67 vs 0.54 full, error 3.5 bikes (34% lower). These numbers come from the team's separate backtest, not from `results/` in this repo.
 
 #### Agents and Langfuse spans
 

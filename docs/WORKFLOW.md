@@ -64,7 +64,7 @@ Hours are then grouped into 3 h blocks for the rebalancing plan (05–08, 08–1
 
 ## 4. Store the forecast (Spec)
 
-ClickHouse table `velib_forecasts` (DDL: `FORECAST_DDL` in `velib_backtest.py`), one row per `(issued_at, station, horizon)`:
+ClickHouse table `vp.velib_forecasts` (DDL: `FORECAST_DDL` in `videplein/daily.py`), one row per `(issued_at, station, horizon)`:
 
 - `bikes_q05` … `bikes_q95`
 - `p_empty`, `p_full`
@@ -116,8 +116,14 @@ Precision is equal or better than the baseline. The gain holds at 1 h granularit
 
 These figures come from a different setup than the 2 h, 15-minute backtest in [`EXPERIMENTS.md`](EXPERIMENTS.md) and `results/backtest.json` (Timestral-123M, 1.77 bikes error at 60 minutes). The two sets of numbers should not be compared directly.
 
-## Not built yet
+## Status
 
-- The 04:00 scheduled job, the hourly GBFS ingest and the `velib_forecasts` table are not in this repository; `velib_backtest.py` and `RESULTS.md` live outside `build`.
-- The planner and the agents still work on the 60-minute risk table, not on 3 h blocks.
-- The Mistral agent's advantage over the greedy plan is not established: in the committed evaluation, the earlier GPT-4.1 stand-in did slightly worse than greedy (`results/agent_eval.json`).
+Built since this page was first written:
+- Stages 1 to 4 are in [`videplein/daily.py`](../videplein/daily.py): `daily-capture` (hourly GBFS ingest into `vp.velib_hourly`), `daily-import` (bootstrap from the downloaded snapshots), `daily-forecast` (04:00 Timestral-28M run into `vp.velib_forecasts`) and the `vp.velib_forecast_blocks` view. They run on local chDB or ClickHouse Cloud (`CLICKHOUSE_HOST`).
+
+Not built yet:
+- The schedule itself: `daily-capture` hourly and `daily-forecast` at 04:00 must be set up in cron or another scheduler.
+- Nothing fills `actual` in `vp.velib_forecasts` yet.
+- The planner and the agents still work on the 60-minute risk table (`vp.risk_60`), not on 3 h blocks.
+- `velib_backtest.py` and `RESULTS.md`, the source of the expected-performance numbers above, live outside `build`.
+- The Mistral agents do not beat greedy overall yet: in the 28-moment Large 4 evaluation (`results/agent_eval.json`), all 28 plans were valid, but they left 27.3 more zero-bike station-minutes per moment than greedy (95% CI 7.0 to 53.0) while saving 18.2 no-free-dock minutes (95% CI 5.9 to 33.2).
