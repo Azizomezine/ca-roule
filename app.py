@@ -365,9 +365,10 @@ def replay_view():
             ev = st.dataframe(table, hide_index=True, height=300, on_select="rerun", selection_mode="single-row",
                               key=f"flagtable:{origin}", width="stretch",
                               column_config={"Sq.": st.column_config.TextColumn(width=36),
-                                             "Station": st.column_config.TextColumn(width=170),
+                                             "Station": st.column_config.TextColumn(width=140),
                                              t0: st.column_config.NumberColumn(width=44),
-                                             f"{t60} fcst": st.column_config.TextColumn(width=66)})
+                                             f"{t60} fcst": st.column_config.TextColumn(width=62),
+                                             "outcome": st.column_config.TextColumn(width=120)})
             rows = ev.selection.rows if ev and ev.selection else []
             if rows:
                 sel = int(flagged.station_id.iloc[rows[0]])
