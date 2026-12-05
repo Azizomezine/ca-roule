@@ -1,100 +1,84 @@
-# Vide/Plein
+# Ça Roule
 
-Every morning about 600 of Paris's 1,500 Velib' stations hit zero bikes, and around 400 stay empty for over an hour (measured on 1 to 3 December 2026 in the data below). Vide/Plein forecasts every station two hours ahead with **Timestral-123M**, asks **Mistral Large 4** to pick truck moves from stations with spare bikes, and stops there: a human dispatcher approves before anything moves. Data lives in **ClickHouse** (embedded, chDB); every agent run is traced in **Langfuse**.
+![Ça Roule, Ahead of Time Paris 2026. A proposed truck route links a station with spare bikes to one at risk of running empty.](docs/readme-hero.svg)
 
-```
-ClickHouse (chDB)          Timestral-123M            code                 Mistral Large 4        human
-15-min status per   -->   q10..q90 bikes, 2 h  -->  P(empty in 60 min)  -->  picks moves from  -->  types "approve <id>"
-station, 4.7 M rows       per station, CPU         + every legal move       the legal list          -> dry-run dispatch
-                                                     (donor, radius, cap)    + validator re-checks   -> what-if replay
-```
+**A dispatch dashboard for Paris’s Vélib’ bike-share network.** See which stations might run out of bikes in the next hour and where a truck could pick up spares. A dispatcher reviews each proposal before a dry run.
 
-## Run it
+[Run it locally](#run-it-locally) · [See the backtest](#what-the-backtest-found)
 
-```bash
-uv sync
-uv run python -m videplein fetch       # ~95 MB from Hugging Face into data/velib
-uv run python -m videplein load        # builds vp.stations and vp.status_15m
-uv run python -m videplein backtest    # held-out week, 28 forecast moments, ~20 min on a laptop CPU
-uv run python -m videplein evaluate    # LLM vs greedy vs no action on the 28 moments (calls the LLM)
-uv run python -m videplein.calibrate   # calibrate P(empty) on the week before, score on the held-out week
-uv run streamlit run app.py            # the dashboard
-uv run pytest                          # offline tests: no model, no key, no data
-```
+![Replay of 30 November in Paris. At 07:00, 30 stations are flagged. By 07:30, 8 have emptied. By 08:00, 22 have emptied.](docs/readme-replay.gif)
 
-`load` also imports the committed results in `results/`, so the dashboard works without rerunning the backtest. Current state, results and the remaining work: [STATUS.md](STATUS.md). The redesigned dashboard is specified in `design/` (open `design/wireframe.html`).
+*Monday, 30 November, 07:00 in Paris. Ça Roule flagged 30 stations. By 08:00, 22 of them had run out of bikes. Picking the 30 stations with the fewest bikes at 07:00 would have caught 12.* [View the final frame](docs/readme-replay.png).
 
-Optional keys, read from the environment: `MISTRAL_API_KEY`; `OPENAI_API_KEY` as a test stand-in when no Mistral key is set (model `OPENAI_MODEL`, default `gpt-4.1`, labelled as a stand-in everywhere); with neither, the agent falls back to a greedy plan, labelled as such; `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`. The CLI refuses an untraced agent run unless you pass `--allow-untraced`.
+## What the dispatcher sees
 
-Agent from the terminal:
+On 1 to 3 December 2026, about 600 of Paris’s 1,500 Vélib’ stations hit zero bikes each morning. Around 400 stayed empty for more than an hour. With two trucks and three stops per truck in the demo, the question is which stations to reach first.
+
+| In the dashboard | What you can see or do |
+| --- | --- |
+| **Replay last week** | Pick a forecast time, see where bikes or free docks could run out, then reveal what happened over the next two hours. |
+| **Plan and approve** | Inspect the proposed moves, the forecast range at each stop, the ClickHouse SQL and the Timestral call. Approve with `approve <id>` or reject with a reason. |
+| **Evaluation** | Compare forecasts with simple baselines and compare simulated outcomes for greedy, model-planned and no-action runs. |
+| **Live now / Action log** | Check current station conditions or look up a proposal, decision or dry run. |
+
+## Run it locally
+
+Install uv and use Python 3.11 or newer. Run these commands from the repository root.
 
 ```bash
-uv run python -m videplein propose --at "2026-12-04 08:00"   # writes a proposal, executes nothing
-uv run python -m videplein review <id>                       # interactive terminal only
-uv run python -m videplein execute <id>                      # dry run, refused unless a human approved
+uv sync --locked
+uv run python -m videplein fetch
+uv run python -m videplein load
+uv run streamlit run app.py
+```
+
+Open the Local URL printed by Streamlit and choose **Replay last week**. The download is about 95 MB. `load` imports the recorded station data and the committed forecast results, so replay needs no API key or new backtest.
+
+<details>
+<summary>Run the agent, CLI and evaluation</summary>
+
+Set `MISTRAL_API_KEY` for Large 4. With only `OPENAI_API_KEY`, the app labels the run as an OpenAI stand-in (`gpt-4.1` by default, configurable via `OPENAI_MODEL`). With neither, it labels the plan as greedy. Configure `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` for traces. CLI agent runs require tracing unless you pass `--allow-untraced`.
+
+```bash
+uv run python -m videplein propose --at "2026-12-04 08:00"
+uv run python -m videplein review <id>
+uv run python -m videplein execute <id>
 uv run python -m videplein log
 ```
 
-## The dashboard
+Replace `<id>` with the proposal ID. Review requires an interactive terminal. Execute records a dry run after approval.
 
-![Forecast map with what really happened revealed](docs/forecast-map.png)
+```bash
+uv run python -m videplein backtest
+uv run python -m videplein.calibrate
+uv run python -m videplein evaluate
+uv run pytest
+```
 
-1. **Forecast map**: pick a moment in the held-out week. Red stations will probably run empty within the hour, blue ones fill up, orange rings mark the 30 flagged for the dispatcher. "Reveal what happened next" blacks out the stations that really hit zero.
-2. **Agent and approval**: the agent proposes moves (arcs on the map, rationale, Langfuse trace link). The dispatcher types `approve <id>` or rejects. Then the same recorded two hours replay with and without the moves.
-3. **Backtest**: forecast error by horizon against two baselines, precision of the top 30 flagged against three baselines, the pass line fixed before the run.
-![Agent plan, human approval, dry run and what-if replay](docs/agent-approval.png)
+The backtest takes about 20 minutes on a laptop CPU. Evaluation runs all three planning arms by default and can call the configured model. Tests run offline without keys or station data.
 
-4. **Action log**: every proposal, decision and dry run, from ClickHouse.
+</details>
 
-## Results on the held-out week
+## What the backtest found
 
-28 Nov to 5 Dec 2026, 28 forecast moments (07:00, 09:00, 12:00, 17:00 each day), 1,285 stations, Timestral-123M zero-shot on a laptop CPU (17 min for the whole run). From `results/backtest.json`:
+**53% of the flagged stations ran out of bikes within an hour, versus 40% for “bikes stay the same.”** The test covered 1,285 stations over 28 forecast runs, from 28 November through 4 December 2026. Timestral ran zero-shot on a laptop CPU in 17 minutes. The test only scores running out of bikes. Running out of free docks is shown in the dashboard but wasn't scored.
 
-| | Timestral-123M | bikes stay the same | same time last week | random |
-|---|---|---|---|---|
-| Error at 60 min (bikes) | **1.77** | 2.27 | 5.76 | |
-| Error at 120 min (bikes) | **2.44** | 3.64 | 5.62 | |
-| Top 30 flagged that really emptied within the hour (840 flags) | **446 (53%)** | 336 (40%) | 205 (24%) | 58 (7%) |
+| Held-out result | Timestral-123M | Bikes stay the same | Same time last week | Random |
+| --- | ---: | ---: | ---: | ---: |
+| 60-minute mean absolute error (bikes) | **1.77** | 2.27 | 5.76 | |
+| 120-minute mean absolute error (bikes) | **2.44** | 3.64 | 5.62 | |
+| Flags that really emptied within an hour, out of 840 | **446 (53%)** | 336 (40%) | 205 (24%) | 58 (7%) |
 
-- The q10 to q90 interval held the real count 78% of the time (nominal 80%).
-- Pass line fixed in advance (precision above "stay the same" and 60-minute error at most 0.9 of it): **passed**, with a ratio of 0.78.
-- What-if, greedy plan (6 stops per moment, 168 moves, 655 bikes): minutes with zero bikes at the touched stations went from 7,305 to 660, and the moves emptied donors for 105 minutes. This is the optimistic replay described below, not a field result.
+The q10 to q90 interval contained the observed count 78% of the time (nominal 80%). Timestral passed both thresholds set in advance. Top-30 precision beat “bikes stay the same,” and the 60-minute error was 0.78× the baseline, below the 0.90× threshold. [Backtest data](results/backtest.json) · [Protocol](PROTOCOL.md)
 
-## How it stays honest
+**The earlier model planner lost to greedy on empty-station minutes.** Across the 28 replays, greedy left 236,535 network-wide station-minutes without bikes, versus 237,855 for the earlier GPT-4.1 stand-in and 243,180 with no action. The committed evaluation predates the event-day Large 4 workflow. The replay shifts recorded bike counts and counts donor stations it empties. It doesn't simulate riders changing their trips and gives deliveries an optimistic start. [Planning evaluation](results/agent_eval.json)
 
-- The model never computes a number. `planner.candidates` lists every legal move with its maximum size; the model picks move ids; `agent.validate` rejects unknown moves, oversize moves, a receiver served twice, an overdrawn donor or more than 6 stops. A rejected answer is logged as `invalid`.
-- Nothing executes without a named human typing the exact phrase, and execution is a dry run.
-- Each forecast sees only data strictly before its moment (`Grid.until`). The held-out week (28 Nov to 5 Dec 2026) postdates Timestral's release, and the metrics and pass line were written in `PROTOCOL.md` before the first full run.
-- The what-if replay is an approximation, stated in the UI: a delivery shifts the station's recorded curve, it does not model riders who would have taken the extra bikes. Donor minutes emptied by the plan are counted, not hidden.
+## How a plan gets approved
 
-## Built during the event
+![Station history in ClickHouse flows through a Timestral forecast and a Large 4 proposal. A dispatcher approves the dry run.](docs/readme-workflow.svg)
 
-The organizers allow code written before hacking started (10:30, 5 Dec 2026) if teams say what is new. Before 10:30: the data loader, Timestral batch forecast, risk table, planner, single-call agent with validator, approval gate, what-if replay, backtest, calibration, three-arm evaluation (with a gpt-4.1 stand-in) and the dashboard design. From the git history since 10:30:
+1. **Forecast.** [ClickHouse via chDB](videplein/store.py) stores the 15-minute history. [Timestral](videplein/forecast.py) reads only observations before the forecast time and produces q10 through q90 bike counts. [Risk code](videplein/risk.py) estimates the chance each station empties within an hour.
+2. **Propose.** [The planner](videplein/planner.py) enumerates legal moves and bike limits. The Large 4 orchestrator, drafter and critic work from those candidates. [The validator](videplein/agent.py) rejects unknown moves, oversize loads, duplicate receivers, overdrawn donors and plans over six stops.
+3. **Approve and replay.** [A named dispatcher](videplein/approval.py) types the exact confirmation phrase. The dry run is logged in ClickHouse. [The replay](videplein/simulate.py) compares the same two hours with and without the approved moves. With tracing configured, Langfuse records the agent calls and validator checks.
 
-| Time | Change |
-|---|---|
-| 10:56 to 11:17 | Dashboard rebuilt to the design: replay, plan and approve, evaluation, live, action log; reject with a reason; run id pinning |
-| 13:23 | Multi-agent run on Mistral Large 4: forecast agent, orchestrator, drafter, critic, each its own Langfuse span, shown in the Plan tab |
-| 13:30 | Cost per run (Large 4 list price), reasoning effort per role, evaluation runs all four roles |
-| 13:40 | Agent traces are public links |
-| 13:54 | Forecast range next to each truck move: median and q10 to q90, bikes needed in each case |
-| 14:10 | Reliability: retries on transient API errors, every station above 50% risk gets a stop, drafter and critic see the greedy plan, each run records how it compares with greedy |
-| 14:13 | The ClickHouse SQL and the Timestral call behind each plan, shown in the Plan tab and on the forecast-agent span in Langfuse |
-
-Demo script in the organizers' order: [docs/PITCH.md](docs/PITCH.md).
-
-## Layout
-
-| File | Job |
-|---|---|
-| `videplein/store.py` | ClickHouse tables, 15-minute resample, station x time matrix, action log |
-| `videplein/forecast.py` | Timestral batch forecast, persistence and seasonal baselines |
-| `videplein/risk.py` | P(empty) and P(full) from the quantile curve, risk table |
-| `videplein/planner.py` | legal moves and the greedy baseline plan |
-| `videplein/agent.py` | Mistral call, validator, traced agent run |
-| `videplein/approval.py` | human gate and dry-run execute |
-| `videplein/simulate.py` | with/without replay on the recorded tape |
-| `videplein/backtest.py` | held-out week evaluation |
-| `app.py` | Streamlit dashboard |
-
-Built on [guillaumevele/ahead-of-time-demo](https://github.com/guillaumevele/ahead-of-time-demo) (MIT) with parts from other MIT projects; see `NOTICE.md`.
+[Five-minute demo script](docs/PITCH.md) · [Dashboard design](design/SPEC.md) · [Build notes](STATUS.md) · [Credits and upstream licenses](NOTICE.md)

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title description">
+  <title id="title">Ça Roule</title>
+  <desc id="description">A bike rebalancing plan from a blue donor station to a red station at risk of running empty.</desc>
+  <style>
+    .bike-run { opacity: 0; animation: ride 7s linear 2; }
+    .arrival { opacity: 0; transform-origin: 864px 104px; animation: arrive 7s ease-out 2; }
+    @keyframes ride {
+      0%, 9% { opacity: 0; transform: translate(616px, 181px); }
+      16% { opacity: 1; transform: translate(616px, 181px); animation-timing-function: ease-in; }
+      27% { opacity: 1; transform: translate(670px, 181px); }
+      40% { opacity: 1; transform: translate(718px, 143px); }
+      50% { opacity: 1; transform: translate(765px, 143px); }
+      64% { opacity: 1; transform: translate(820px, 104px); animation-timing-function: ease-out; }
+      75% { opacity: 1; transform: translate(864px, 104px); }
+      84%, 100% { opacity: 0; transform: translate(864px, 104px); }
+    }
+    @keyframes arrive {
+      0%, 72% { opacity: 0; transform: scale(.8); }
+      76% { opacity: .8; transform: scale(1); }
+      91%, 100% { opacity: 0; transform: scale(1.7); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bike-run, .arrival { animation: none; }
+    }
+  </style>
+  <defs>
+    <g id="bike" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="-8" cy="4" r="4"/>
+      <circle cx="8" cy="4" r="4"/>
+      <path d="M-8 4l5-8 4 8H-8m9 0 5-9 2 9M-5-4h5M4-7h4"/>
+    </g>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#283950" stroke-width="1"/>
+    </pattern>
+    <clipPath id="frame"><rect x="510" y="24" width="426" height="252" rx="14"/></clipPath>
+  </defs>
+  <rect x="1" y="1" width="958" height="298" rx="22" fill="#101a2d" stroke="#354860" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <circle cx="57" cy="65" r="14" fill="#223952" stroke="#43536e"/>
+    <use href="#bike" transform="translate(57 65) scale(.8)" color="#a5ceff"/>
+    <text x="84" y="70" fill="#bccce2" font-size="16" font-weight="650" letter-spacing="3">AHEAD OF TIME / PARIS 2026</text>
+    <text x="40" y="153" fill="#f2f6ff" font-size="76" font-weight="800" letter-spacing="-4">Ça <tspan fill="#ff6866">Roule</tspan></text>
+    <text x="44" y="207" fill="#f2f6ff" font-size="26" font-weight="650">Spot the next empty station.</text>
+    <text x="44" y="244" fill="#bccce2" font-size="26">Get bikes there first.</text>
+    <g clip-path="url(#frame)">
+      <rect x="510" y="24" width="426" height="252" fill="#172539"/>
+      <rect x="510" y="24" width="426" height="252" fill="url(#grid)"/>
+      <path d="M509 197 C558 203 575 222 619 212 S685 166 731 179 S804 223 855 208 S901 183 946 191" fill="none" stroke="#304665" stroke-width="13"/>
+      <path d="M546 79 645 122 686 94 774 110 915 55 M573 263 618 178 692 152 744 111 777 47 M692 152 760 194 834 159 936 175 M835 34 818 107 840 220 903 267" fill="none" stroke="#43536e" stroke-width="2"/>
+      <g fill="#8091ae">
+        <circle cx="588" cy="106" r="3"/><circle cx="655" cy="85" r="3"/><circle cx="692" cy="152" r="3"/><circle cx="770" cy="112" r="3"/><circle cx="891" cy="62" r="3"/><circle cx="840" cy="220" r="3"/><circle cx="719" cy="234" r="3"/>
+      </g>
+      <path d="M616 181 670 181 718 143 765 143 820 104 864 104" fill="none" stroke="#121b2c" stroke-width="10" stroke-linejoin="round"/>
+      <path d="M616 181 670 181 718 143 765 143 820 104 864 104" fill="none" stroke="#83b9ff" stroke-width="4" stroke-linejoin="round"/>
+      <circle class="arrival" cx="864" cy="104" r="19" fill="none" stroke="#ff6866" stroke-width="2"/>
+      <path d="m782 124 11-2-5 10Z" fill="#83b9ff"/>
+      <circle cx="616" cy="181" r="12" fill="#172539" stroke="#83b9ff" stroke-width="4"/>
+      <circle cx="864" cy="104" r="17" fill="#ff6866" opacity=".22"/>
+      <circle cx="864" cy="104" r="9" fill="#ff6866" stroke="#172539" stroke-width="2"/>
+      <g class="bike-run">
+        <circle r="16" fill="#101a2d" stroke="#a5ceff" stroke-width="2"/>
+        <use href="#bike" color="#f2f6ff"/>
+      </g>
+      <rect x="536" y="210" width="104" height="30" rx="6" fill="#101a2d"/>
+      <rect x="795" y="56" width="115" height="30" rx="6" fill="#101a2d"/>
+      <text x="550" y="230" fill="#a5ceff" font-size="14" font-weight="700" letter-spacing="1">SPARE BIKES</text>
+      <text x="810" y="76" fill="#ff9593" font-size="14" font-weight="700" letter-spacing="1">EMPTY RISK</text>
+    </g>
+    <rect x="510" y="24" width="426" height="252" rx="14" fill="none" stroke="#43536e"/>
+  </g>
+</svg>

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="166" viewBox="0 0 960 166" role="img" aria-labelledby="title description">
+  <title id="title">From station history to dry run</title>
+  <desc id="description">ClickHouse supplies station history. Timestral forecasts two hours ahead. Large 4 picks from legal truck moves. A dispatcher approves the dry run.</desc>
+  <rect x="1" y="1" width="958" height="164" rx="20" fill="#101a2d" stroke="#354860" stroke-width="2"/>
+  <g fill="#172539" stroke="#354860">
+    <rect x="20" y="20" width="205" height="126" rx="12"/>
+    <rect x="258" y="20" width="205" height="126" rx="12"/>
+    <rect x="496" y="20" width="205" height="126" rx="12"/>
+    <rect x="734" y="20" width="205" height="126" rx="12"/>
+  </g>
+  <g fill="none" stroke="#8091ae" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M233 83h16m-6-5 6 5-6 5m228-5h16m-6-5 6 5-6 5m228-5h16m-6-5 6 5-6 5"/>
+  </g>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <g transform="translate(38 37)">
+      <rect width="34" height="34" rx="9" fill="#223952"/>
+      <g transform="translate(7 6)" fill="none" stroke="#a5ceff" stroke-width="1.7">
+        <ellipse cx="10" cy="4" rx="8" ry="3"/>
+        <path d="M2 4v13c0 2 4 4 8 4s8-2 8-4V4M2 10c0 2 4 4 8 4s8-2 8-4"/>
+      </g>
+      <text x="0" y="63" fill="#f2f6ff" font-size="24" font-weight="750">Read</text>
+      <text x="0" y="86" fill="#bccce2" font-size="16">ClickHouse history</text>
+    </g>
+    <g transform="translate(276 37)">
+      <rect width="34" height="34" rx="9" fill="#223952"/>
+      <g transform="translate(7 7)" fill="none" stroke="#a5ceff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M1 1v18h18M4 13l5-5 4 2 6-7"/>
+        <path d="M15 3h4v4"/>
+      </g>
+      <text x="0" y="63" fill="#f2f6ff" font-size="24" font-weight="750">Forecast</text>
+      <text x="0" y="86" fill="#bccce2" font-size="16">Timestral · 2 hours</text>
+    </g>
+    <g transform="translate(514 37)">
+      <rect width="34" height="34" rx="9" fill="#223952"/>
+      <g transform="translate(6 7)" fill="none" stroke="#a5ceff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 16V4h12v12m0-8h4l4 4v4h-3M2 16h1m5 0h6M18 8v4h4"/>
+        <circle cx="6" cy="17" r="2.5"/><circle cx="17" cy="17" r="2.5"/>
+      </g>
+      <text x="0" y="63" fill="#f2f6ff" font-size="24" font-weight="750">Propose</text>
+      <text x="0" y="86" fill="#bccce2" font-size="16">Large 4 · legal moves</text>
+    </g>
+    <g transform="translate(752 37)">
+      <rect width="34" height="34" rx="9" fill="#482e3e"/>
+      <g transform="translate(7 6)" fill="none" stroke="#ff9593" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="2" width="17" height="20" rx="3"/>
+        <path d="m6 12 3 3 6-7"/>
+      </g>
+      <text x="0" y="63" fill="#f2f6ff" font-size="24" font-weight="750">Approve</text>
+      <text x="0" y="86" fill="#bccce2" font-size="16">Dispatcher · dry run</text>
+    </g>
+  </g>
+</svg>
