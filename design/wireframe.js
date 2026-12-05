@@ -1,0 +1,561 @@
+"use strict";
+/* Vide/Plein wireframe, round 2. Every number comes from data.js (design/extract_data.py).
+   Items marked FIXTURE are wireframe stand-ins and say so on screen. */
+const VP = window.VP, ARR = window.PARIS_ARR || [];
+const RP = VP.replay, AG = VP.agent, EV = VP.evaluation, LV = VP.live;
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const icon = (id, size = 16) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const fmt = n => Math.round(n).toLocaleString("en-GB");
+const pct = p => `${Math.round(p * 100)}%`;
+const hhmm = (base, min) => { const [h, m] = base.split(":").map(Number); const t = h * 60 + m + min; return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const olab = o => { const y = +o.slice(0, 4), m = +o.slice(5, 7), d = +o.slice(8, 10); return `${DOW[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MONTHS[m - 1]}, ${o.slice(11, 16)}`; };
+const otime = o => o.slice(11, 16);
+const fixture = t => `<span class="fixture" title="Wireframe stand-in, not real data">${t || "fixture"}</span>`;
+
+const ORIGINS = RP.origins.map(o => o.origin);
+const MON = "2026-11-30 07:00:00+01:00", RETRIED = "2026-12-01 07:00:00+01:00", FAILED = "2026-12-04 07:00:00+01:00";
+const S = { tab: "live", live: "ok", llm: "openai", trace: "on", plan: "proposed", step: 0, playing: false, sel: null,
+  oi: ORIGINS.indexOf(MON), showCalm: false, evalCase: ORIGINS.indexOf(MON), logFilter: "all", who: "", why: "" };
+
+/* ---------- atlas grid: the signature ---------- */
+const BOX = { lo0: 2.212, lo1: 2.488, la0: 48.802, la1: 48.913 };
+const COLS = "ABCDEFGH", NROWS = 6;
+function square(la, lo) {
+  const c = Math.min(7, Math.max(0, Math.floor((lo - BOX.lo0) / (BOX.lo1 - BOX.lo0) * 8)));
+  const r = Math.min(NROWS - 1, Math.max(0, Math.floor((BOX.la1 - la) / (BOX.la1 - BOX.la0) * NROWS)));
+  return COLS[c] + (r + 1);
+}
+const sqChip = (la, lo) => `<span class="sq">${square(la, lo)}</span>`;
+
+/* ---------- map ---------- */
+const KX = Math.cos(48.86 * Math.PI / 180), M = 22, MW = 900;
+let V = BOX, MH = 0;
+function setView(v) { V = v; MH = Math.round(MW * (V.la1 - V.la0) / ((V.lo1 - V.lo0) * KX)); }
+setView(BOX);
+const px = lo => M + (lo - V.lo0) / (V.lo1 - V.lo0) * MW;
+const py = la => M + (V.la1 - la) / (V.la1 - V.la0) * MH;
+const colLon = c => BOX.lo0 + c * (BOX.lo1 - BOX.lo0) / 8, rowLat = r => BOX.la1 - r * (BOX.la1 - BOX.la0) / NROWS;
+let CLIP = "clip";
+function mapBase(hl) {
+  const W = MW + 2 * M, H = MH + 2 * M;
+  let s = `<defs><clipPath id="${CLIP}"><rect x="${M}" y="${M}" width="${MW}" height="${MH}"/></clipPath></defs><rect x="0" y="0" width="${W}" height="${H}" fill="var(--frame)" rx="4"/>`;
+  s += `<rect x="${M}" y="${M}" width="${MW}" height="${MH}" fill="var(--map-ground)" stroke="#dfe2e8"/><g clip-path="url(#${CLIP})">`;
+  for (const a of ARR) {
+    const d = a.p.map((p, i) => (i ? "L" : "M") + px(p[0]).toFixed(1) + " " + py(p[1]).toFixed(1)).join("") + "Z";
+    s += `<path d="${d}" fill="var(--arr-fill)" stroke="var(--arr-line)" stroke-width="1" stroke-dasharray="5 3" stroke-opacity=".6"/>`;
+  }
+  const hc = hl ? COLS.indexOf(hl[0]) : -1, hr = hl ? +hl.slice(1) - 1 : -1;
+  const cx = c => Math.min(M + MW, Math.max(M, px(colLon(c)))), ry = r => Math.min(M + MH, Math.max(M, py(rowLat(r))));
+  if (hc >= 0) s += `<rect x="${cx(hc)}" y="${ry(hr)}" width="${cx(hc + 1) - cx(hc)}" height="${ry(hr + 1) - ry(hr)}" fill="rgba(27,58,107,.06)" stroke="var(--action)" stroke-width="1.5"/>`;
+  for (let c = 1; c < 8; c++) { const x = px(colLon(c)); if (x > M && x < M + MW) s += `<line x1="${x}" x2="${x}" y1="${M}" y2="${M + MH}" stroke="#d3d7de" stroke-width="1"/>`; }
+  for (let r = 1; r < NROWS; r++) { const y = py(rowLat(r)); if (y > M && y < M + MH) s += `<line x1="${M}" x2="${M + MW}" y1="${y}" y2="${y}" stroke="#d3d7de" stroke-width="1"/>`; }
+  s += `</g>`;
+  const lab = (x, y, t, on) => `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="13" font-weight="700" font-stretch="75%" fill="${on ? "#fff" : "var(--frame-ink)"}">${t}</text>`;
+  for (let c = 0; c < 8; c++) {
+    const a = cx(c), b = cx(c + 1); if (b - a < 8) continue;
+    const x = (a + b) / 2, on = c === hc;
+    if (on) s += `<rect x="${a}" y="0" width="${b - a}" height="${M}" fill="var(--action)"/><rect x="${a}" y="${M + MH}" width="${b - a}" height="${M}" fill="var(--action)"/>`;
+    s += lab(x, M / 2, COLS[c], on) + lab(x, H - M / 2, COLS[c], on);
+  }
+  for (let r = 0; r < NROWS; r++) {
+    const a = ry(r), b = ry(r + 1); if (b - a < 8) continue;
+    const y = (a + b) / 2, on = r === hr;
+    if (on) s += `<rect x="0" y="${a}" width="${M}" height="${b - a}" fill="var(--action)"/><rect x="${M + MW}" y="${a}" width="${M}" height="${b - a}" fill="var(--action)"/>`;
+    s += lab(M / 2, y, r + 1, on) + lab(W - M / 2, y, r + 1, on);
+  }
+  return { W, H, s };
+}
+function svgMap(id, layers, hl, label) {
+  CLIP = "clip-" + id; const b = mapBase(hl);
+  return `<svg id="${id}" viewBox="0 0 ${b.W} ${b.H}" role="img" aria-label="${esc(label)}"><g class="base">${b.s}</g><g class="lay" clip-path="url(#${CLIP})">${layers}</g><g class="selg"></g></svg>`;
+}
+/* Vide = filled red dot, Plein = blue ring, below 20% = small grey dot (optional), selected = navy diamond */
+function glyph(p, kind, r, op = 1) {
+  const x = px(p.lo).toFixed(1), y = py(p.la).toFixed(1), at = `data-id="${p.id}" class="stn"`;
+  if (kind === "vide") return `<circle ${at} cx="${x}" cy="${y}" r="${r}" fill="var(--vide)" fill-opacity="${op}" stroke="#fff" stroke-width="1.2"/>`;
+  if (kind === "plein") return `<circle ${at} cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="var(--plein)" stroke-width="2.4" stroke-opacity="${op}"/>`;
+  return `<circle ${at} cx="${x}" cy="${y}" r="1.8" fill="#8f96a3"/>`;
+}
+function riskLayers(points) { // points: {id, la, lo, pe, pf} with pe/pf in 0..1
+  let calm = "", mid = "", hot = "";
+  for (const p of points) {
+    if (p.pe >= .5) hot += glyph(p, "vide", 5.5);
+    else if (p.pf >= .5) hot += glyph(p, "plein", 5);
+    else if (p.pe >= .2) mid += glyph(p, "vide", 3.6, .45);
+    else if (p.pf >= .2) mid += glyph(p, "plein", 3.4, .45);
+    else if (S.showCalm) calm += glyph(p, "calm");
+  }
+  return calm + mid + hot;
+}
+function selMark(svgId, p) {
+  const svg = document.getElementById(svgId); if (!svg) return;
+  const g = svg.querySelector(".selg"); g.innerHTML = "";
+  if (!p) return;
+  const x = px(p.lo), y = py(p.la);
+  g.innerHTML = `<rect x="${x - 9}" y="${y - 9}" width="18" height="18" fill="none" stroke="var(--action)" stroke-width="2.6" transform="rotate(45 ${x} ${y})"/>`;
+}
+function hlSquareOn(svgId, p) {
+  const svg = document.getElementById(svgId); if (!svg) return;
+  CLIP = "clip-" + svgId; svg.querySelector(".base").innerHTML = mapBase(p ? square(p.la, p.lo) : null).s;
+}
+const keyHTML = (extra = "") => `<div class="legend">
+  <span><i class="dot v"></i>Vide: 50% or more, runs out of bikes</span>
+  <span><i class="dot p"></i>Plein: 50% or more, runs out of free docks</span>
+  <span><i class="dot v" style="opacity:.45;width:8px;height:8px"></i>Paler: 20 to 50%</span>${extra}
+  <span><i class="selmark"></i>Selected</span>
+  <label><input type="checkbox" class="calm"${S.showCalm ? " checked" : ""}> Show stations below 20%</label></div>`;
+function bindCalm(el, rerender) { el.querySelectorAll("input.calm").forEach(c => c.onchange = () => { S.showCalm = c.checked; rerender(); }); }
+
+/* tooltip */
+const tip = $("#tip");
+function showTip(e, html) { tip.innerHTML = html; tip.hidden = false; tip.style.left = Math.min(e.clientX + 14, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+function hideTip() { tip.hidden = true; }
+function bindMapHover(svg, byId, html, onPick) {
+  if (!svg) return;
+  svg.addEventListener("mousemove", e => { const t = e.target.closest(".stn"); if (!t) return hideTip(); const p = byId.get(+t.dataset.id); if (p) showTip(e, html(p)); });
+  svg.addEventListener("mouseleave", hideTip);
+  if (onPick) svg.addEventListener("click", e => { const t = e.target.closest(".stn"); if (t) onPick(+t.dataset.id); });
+}
+
+/* ---------- shell chips + wireframe strip ---------- */
+function modelName(short) {
+  if (S.llm === "mistral") return "Mistral Large 4";
+  if (S.llm === "openai") return short ? "gpt-4.1 stand-in" : "OpenAI gpt-4.1 (stand-in for Mistral Large 4)";
+  return "No model: greedy rule";
+}
+function chips() {
+  const llm = S.llm === "mistral" ? `<span class="chip">${icon("check", 14)}Mistral Large 4</span>`
+    : S.llm === "openai" ? `<span class="chip warn" title="No Mistral key yet: OpenAI gpt-4.1 stands in for Mistral Large 4">${icon("warn", 14)}OpenAI gpt-4.1, stand-in for Mistral</span>`
+    : `<span class="chip warn">${icon("warn", 14)}No model key: greedy rule</span>`;
+  const tr = S.trace === "on" ? `<span class="chip ok">${icon("check", 14)}Langfuse on</span>` : `<span class="chip warn">${icon("warn", 14)}Langfuse off</span>`;
+  $("#chips").innerHTML = `<span class="chip opt">Timestral-123M</span><span class="chip opt">${icon("db", 14)}ClickHouse</span>${llm}${tr}`;
+}
+const WF = {
+  live: [["live", "State", [["ok", "Feed up"], ["loading", "Forecasting"], ["down", "Feed down"]]]],
+  plan: [["plan", "State", [["empty", "No plan"], ["loading", "Asking"], ["nomoves", "No legal moves"], ["provider", "Provider error"], ["proposed", "Proposed"],
+    ["retried", "Retried"], ["failed", "Rejected twice"], ["rejected", "Human rejected"], ["approved", "Approved"]]]],
+};
+function wf() {
+  const rows = [...(WF[S.tab] || []), ["llm", "Model", [["openai", "OpenAI stand-in"], ["mistral", "Mistral key set"], ["none", "No key"]]], ["trace", "Langfuse", [["on", "On"], ["off", "Off"]]]];
+  $("#wf").innerHTML = `<b>Wireframe controls</b>` + rows.map(([k, lab, opts]) => `<span>${lab}</span><span class="seg" role="group" aria-label="${lab}">${opts.map(([v, t]) => `<button data-k="${k}" data-v="${v}" aria-pressed="${S[k] === v}">${t}</button>`).join("")}</span>`).join("");
+}
+$("#wf").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]"); if (!b) return;
+  S[b.dataset.k] = b.dataset.v; render();
+});
+
+/* ---------- tabs ---------- */
+const tabs = [...document.querySelectorAll(".tab")];
+tabs.forEach(t => t.addEventListener("click", () => go(t.getAttribute("aria-controls"))));
+$(".tabs").addEventListener("keydown", e => {
+  const i = tabs.findIndex(t => t.getAttribute("aria-controls") === S.tab);
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]; go(n.getAttribute("aria-controls")); n.focus(); }
+});
+function go(id) {
+  S.tab = id; if (id !== "replay") pause(true);
+  tabs.forEach(t => { const on = t.getAttribute("aria-controls") === id; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; });
+  document.querySelectorAll(".panel").forEach(p => p.hidden = p.id !== id);
+  try { history.replaceState(null, "", "#/" + id); } catch (_) { /* file:// */ }
+  window.scrollTo(0, 0); render();
+}
+
+/* ========== (a) LIVE NOW ========== */
+function renderLive() {
+  const el = $("#live"); setView(BOX);
+  if (!LV) { el.innerHTML = `<div class="call err">${icon("x")}No live data was embedded.</div>`; return; }
+  const m = LV.meta, pts = LV.points;
+  const asOf = otime(m.as_of), origin = otime(m.origin), end = hhmm(origin, 60);
+  const newV = pts.filter(p => p.b > 0 && p.pe >= .5), newP = pts.filter(p => p.d > 0 && p.pf >= .5);
+  const empty = pts.filter(p => p.b === 0).length, full = pts.filter(p => p.d === 0 && p.b >= p.cap).length, fault = pts.filter(p => p.d === 0 && p.b < p.cap).length;
+  const prov = `<div class="prov"><b>Feed snapshot ${asOf}, about 40 min delayed.</b> Paris open data copy of the Velib' feed (the official feed refused us, HTTP 403). Forecast for ${origin} to ${end}, ${fmt(m.forecast_stations)} stations. History ends ${otime(m.history_end)} last night; the ${Math.round(m.gap_slots / 4)} h gap counts as unknown, not as zero.</div>`;
+  if (S.live === "down") {
+    el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, now</h1><p class="lead">No live forecast right now.</p></div></div>
+    <div class="grid"><div class="sheet"><div class="body" style="padding:24px">
+      <div class="call err">${icon("x")}<div><b>The live feed did not answer.</b> Velib' station feed: HTTP 403. Paris open data copy: timed out after 30 s.<br>We show nothing rather than old numbers dressed as live.</div></div>
+      <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn" id="retry">Try again</button><button class="btn ghost" data-go="replay">Watch last week's replay instead</button></div>
+      <p class="approx">Last successful snapshot: ${asOf}. Its map is not shown because it is stale.</p></div></div>
+      <div class="sheet"><header><h2>What still works</h2></header><div class="body"><p class="sub" style="margin-top:0">Replay, plans and evaluation read the stored week in ClickHouse and do not need the feed.</p></div></div></div>`;
+    el.querySelector("[data-go]").onclick = () => go("replay");
+    $("#retry").onclick = () => { S.live = "loading"; render(); setTimeout(() => { if (S.live === "loading") { S.live = "ok"; render(); } }, 1600); };
+    return;
+  }
+  if (S.live === "loading") {
+    el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, ${asOf}</h1><p class="lead">Forecasting ${fmt(m.forecast_stations)} stations on the laptop CPU<span class="muted">, about 40 s</span></p>
+      <p class="sub">Step 2 of 3: feed read (${fmt(m.feed_stations)} stations open) and added to ClickHouse. Timestral is running. Risks appear next.</p></div>${prov}</div>
+      <div class="grid"><div class="sheet">${keyHTML()}<div class="mapwrap">${svgMap("m-live", "", null, "Map, loading")}</div></div>
+      <div class="stack"><div class="sheet"><header><h2>Vide: next to run out of bikes</h2></header><div class="body">${skelRows(6)}</div></div>
+      <div class="sheet"><header><h2>Plein: next to run out of docks</h2></header><div class="body">${skelRows(6)}</div></div></div></div>`;
+    return;
+  }
+  const quiet = !newV.length && !newP.length;
+  el.innerHTML = `<div class="head"><div><h1>Saturday 5 December. New flags for the next hour, ${origin} to ${end}, at the 50% cutoff:</h1>
+      <div class="pair" style="margin-top:8px">
+        <div class="big"><i class="dot v" style="width:16px;height:16px"></i><span class="v">${newV.length}</span><span class="l">stations likely to run out of bikes</span></div>
+        <div class="big"><i class="dot p" style="width:16px;height:16px;border-width:3.5px"></i><span class="v">${newP.length}</span><span class="l">stations likely to run out of free docks</span></div>
+      </div>
+      <p class="sub">${quiet ? `<b>Nothing new is likely before ${end}.</b> At 5 am the city is asleep; for the demo, start on <a class="link" href="#/replay" data-go="replay">Replay last week</a>.` : `${newV.length + newP.length} stations not yet empty or full cross 50% in the next hour.`}
+      Already now, not counted above: ${empty} empty, ${full} full, ${fault} with no free dock but fewer bikes than capacity (dock fault?).</p></div>${prov}</div>
+    <div class="grid">
+      <div class="sheet">${keyHTML(`<span><i style="width:6px;height:6px;background:var(--ink);display:inline-block"></i>Already empty or full now (not a forecast)</span>`)}<div class="mapwrap">${svgMap("m-live", liveLayers(pts), null, "Map of Paris with Vide and Plein stations")}</div></div>
+      <div class="stack">
+        <div class="sheet"><header><h2><i class="dot v"></i> Vide: closest to running out of bikes</h2></header><div class="body">${riskTable(pts, "pe", 5, empty)}</div></div>
+        <div class="sheet"><header><h2><i class="dot p"></i> Plein: closest to running out of docks</h2></header><div class="body">${riskTable(pts, "pf", 5, full, fault)}</div></div>
+      </div></div>`;
+  el.querySelectorAll("[data-go]").forEach(a => a.onclick = e => { e.preventDefault(); go("replay"); });
+  bindCalm(el, renderLive);
+  const byId = new Map(pts.map(p => [p.id, p]));
+  bindMapHover($("#m-live"), byId, liveTip);
+  el.querySelectorAll("tbody").forEach(tb => {
+    tb.addEventListener("mouseover", e => { const tr = e.target.closest("tr[data-id]"); if (!tr) return; const p = byId.get(+tr.dataset.id); hlSquareOn("m-live", p); selMark("m-live", p); });
+    tb.addEventListener("mouseleave", () => { hlSquareOn("m-live", null); selMark("m-live", null); });
+  });
+}
+function liveLayers(pts) { // already-empty/full stations are not forecast flags: draw them as black dots
+  let s = riskLayers(pts.filter(p => p.b > 0 && p.d > 0));
+  for (const p of pts) if (p.b === 0 || p.d === 0) s += `<rect class="stn" data-id="${p.id}" x="${px(p.lo) - 2.5}" y="${py(p.la) - 2.5}" width="5" height="5" fill="var(--ink)"/>`;
+  return s;
+}
+function liveTip(p) {
+  return `${sqChip(p.la, p.lo)} <b>${esc(p.n)}</b><br>Now: ${p.b} bikes, ${p.d} free docks${p.d === 0 && p.b < p.cap ? " (dock fault?)" : ""}<br>In 60 min: ${Math.round(p.q10)} to ${Math.round(p.q90)} bikes, most likely ${Math.round(p.q50)}<br>Peak 15-min risk, no bikes: ${pct(p.pe)} · no docks: ${pct(p.pf)}`;
+}
+function rng(a, b, unit) { a = Math.max(0, Math.round(a)); b = Math.max(0, Math.round(b)); return a === b ? `${a} ${unit}` : `${a} to ${b} ${unit}`; }
+function riskTable(pts, key, n, already, fault) {
+  const have = p => key === "pe" ? p.b : p.d;
+  const rows = pts.filter(p => have(p) > 0).sort((a, b) => b[key] - a[key] || have(a) - have(b)).slice(0, n);
+  const unit = key === "pe" ? "bikes" : "docks";
+  return `<p class="muted" style="margin:0 0 4px;font-size:.78rem">Not yet ${key === "pe" ? "empty" : "full"}, highest risk first. ${already} already ${key === "pe" ? "empty" : "full"}${fault ? `, ${fault} more with a dock fault?` : ""} (black squares on the map).</p>
+    <table><colgroup><col style="width:50px"><col><col style="width:56px"><col style="width:96px"><col style="width:64px"></colgroup>
+    <thead><tr><th>Square</th><th>Station</th><th class="n">${unit} now</th><th class="n">in 60 min</th><th class="n" style="white-space:normal;line-height:1.15" title="Highest of the four 15-minute slot scores in the next hour">Peak 15-min risk</th></tr></thead><tbody>` +
+    rows.map(p => `<tr class="pick" data-id="${p.id}"><td>${sqChip(p.la, p.lo)}</td><td class="name" title="${esc(p.n)}">${esc(p.n)}</td>
+    <td class="n">${have(p)}</td><td class="n range">${key === "pe" ? rng(p.q10, p.q90, unit) : rng(p.cap - p.q90, p.cap - p.q10, unit)}</td>
+    <td class="n pct">${pct(p[key])}</td></tr>`).join("") + `</tbody></table>`;
+}
+const skelRows = n => Array.from({ length: n }, () => `<div class="skel" style="height:22px;margin:8px 0"></div>`).join("");
+
+/* ========== (b) REPLAY: one frozen cohort, the backtest run ========== */
+let timer = null;
+const REVEAL = [[0, "Forecast"], [2, "+30 min"], [4, "+60 min, result"], [8, "+2 h"]];
+function play() { if (S.step >= 8) S.step = 0; S.playing = true; clearInterval(timer); timer = setInterval(() => { if (S.step < 8) { S.step++; renderReplay(); } else pause(); }, 800); renderReplay(); }
+function pause(silent) { S.playing = false; clearInterval(timer); if (!silent && S.tab === "replay") renderReplay(); }
+function stationsAt(o) { return RP.stations.map((s, i) => ({ ...s, pe: o.pe[i] / 100, pf: o.pf[i] / 100 })); }
+function renderReplay() {
+  const el = $("#replay"); setView(BOX);
+  const o = RP.origins[S.oi], t0 = otime(o.origin), step = S.step, clock = hhmm(t0, step * 15), revealed = step >= 4;
+  const ph = EV.per_origin_hits[S.oi];
+  const pts = stationsAt(o), byId = new Map(pts.map(p => [p.id, p]));
+  const flagged = o.flagged.map(f => ({ ...byId.get(f.id), ...f }));
+  const soFar = flagged.filter(f => f.hit && f.ze <= Math.min(step, 4)).length;
+  if (!S.sel || !o.bands[S.sel]) S.sel = flagged[0].id;
+  const phase = step === 0 ? `Forecast made at ${t0}. Outcome hidden.` : step < 4 ? `Watching: ${soFar} of 30 so far` : step === 4 ? `${hhmm(t0, 60)}: result` : `After the hour; the score was fixed at ${hhmm(t0, 60)}`;
+  const head = revealed
+    ? `<p class="lead"><span class="v">${o.hits}</span> of 30 flagged stations ran out of bikes by ${hhmm(t0, 60)}.</p><p class="sub">Picking the 30 with the fewest bikes caught ${ph.hits.persistence}; same time last week, ${ph.hits.seasonal_week}; a random 30, ${ph.hits.random}. ${o.positives} stations ran out in all, so 30 flags cannot catch every one.</p>`
+    : `<p class="lead">30 stations flagged at ${t0}.${step ? ` ${soFar} of 30 so far.` : ""} Result at ${hhmm(t0, 60)}.</p><p class="sub">Flags were fixed before anything below happened. The outcome comes from the recorded tape; the same run as the Evaluation numbers.</p>`;
+  el.innerHTML = `<div class="sheet rtop" style="margin-top:4px">
+      <div class="picker"><label class="field" style="grid-template-columns:auto auto;align-items:center;gap:8px">Forecast moment<select id="om">${ORIGINS.map((x, i) => `<option value="${i}"${i === S.oi ? " selected" : ""}>${olab(x)}</option>`).join("")}</select></label></div>
+      <div class="reveal"><button class="btn sm" id="pl">${icon(S.playing ? "pause" : "play", 14)}${S.playing ? "Pause" : "Play"}</button>
+        ${REVEAL.map(([k, t]) => `<button class="btn ghost sm" data-step="${k}" aria-pressed="${step === k}">${hhmm(t0, k * 15)} ${t}</button>`).join("")}
+        <span class="clock" aria-live="polite">${clock}</span><span class="phase">${phase}</span></div></div>
+    <div class="head"><div>${head}</div></div>
+    <div class="grid"><div class="sheet">${keyHTML(`<span><i class="dot v" style="box-shadow:inset 0 0 0 3px var(--vide),inset 0 0 0 6px var(--ink)"></i>Flagged, hit zero</span>${revealed ? `<span><i class="dot k" style="width:6px;height:6px"></i>Ran out, not flagged</span>` : ""}`)}<div class="mapwrap" id="rmap"></div></div>
+      <div class="stack"><div class="sheet"><header><h2>The 30 flagged at ${t0}</h2><span class="hint">click a row for its forecast band</span></header><div class="body" style="max-height:236px;overflow:auto;padding-top:4px" id="rtab"></div></div>
+      <div class="sheet"><header><h2 id="bt"></h2></header><div class="body" id="band"></div></div></div></div>`;
+  $("#om").onchange = e => { S.oi = +e.target.value; S.step = 0; S.sel = null; pause(true); renderReplay(); };
+  $("#pl").onclick = () => S.playing ? pause() : play();
+  el.querySelectorAll("[data-step]").forEach(b => b.onclick = () => { pause(true); S.step = +b.dataset.step; renderReplay(); });
+  bindCalm(el, renderReplay);
+  // map: forecast layer, then flags; a black centre once a flagged station hits zero; others that ran out after the reveal
+  const fset = new Set(o.flagged.map(f => f.id));
+  let lay = riskLayers(pts.filter(p => !fset.has(p.id)));
+  if (revealed) for (const [i] of o.went) { const p = pts[i]; if (!fset.has(p.id)) lay += `<circle class="stn" data-id="${p.id}" cx="${px(p.lo)}" cy="${py(p.la)}" r="2.6" fill="var(--ink)"/>`; }
+  for (const f of flagged) {
+    lay += glyph(f, "vide", 6.5);
+    if (f.hit && f.ze <= Math.min(step, 4)) lay += `<circle class="stn" data-id="${f.id}" cx="${px(f.lo)}" cy="${py(f.la)}" r="3" fill="var(--ink)"/>`;
+  }
+  const sel = byId.get(S.sel);
+  $("#rmap").innerHTML = svgMap("m-rep", lay, square(sel.la, sel.lo), "Replay map");
+  selMark("m-rep", sel);
+  bindMapHover($("#m-rep"), byId, p => replayTip(p, fset.has(p.id) ? flagged.find(f => f.id === p.id) : null, step, t0), id => { if (o.bands[id]) { S.sel = id; renderReplay(); } });
+  // table
+  $("#rtab").innerHTML = `<table><colgroup><col style="width:46px"><col><col style="width:50px"><col style="width:74px"><col style="width:118px"></colgroup><thead><tr><th>Sq.</th><th>Station</th><th class="n">${t0}</th><th class="n">${hhmm(t0, 60)} fcst</th><th>outcome</th></tr></thead><tbody>` +
+    flagged.map(p => { const b = o.bands[p.id];
+      const st = p.hit && p.ze <= Math.min(step, 4) ? `<span class="st">${icon("check", 14)}empty by ${hhmm(t0, p.ze * 15)}</span>` : revealed ? `<span class="st muted">${icon("x", 14)}did not</span>` : `<span class="muted">watching</span>`;
+      return `<tr class="pick${p.id === S.sel ? " sel" : ""}" data-id="${p.id}" tabindex="0"><td>${sqChip(p.la, p.lo)}</td><td class="name" title="${esc(p.n)}">${esc(p.n)}</td><td class="n">${p.b}</td>
+      <td class="n range">${b ? `${Math.round(b.q10[3])} to ${Math.round(b.q90[3])}` : ""}</td><td>${st}</td></tr>`; }).join("") + `</tbody></table>`;
+  const tb = $("#rtab tbody"), pick = e => { const tr = e.target.closest("tr[data-id]"); if (tr) { S.sel = +tr.dataset.id; renderReplay(); } };
+  tb.onclick = pick; tb.onkeydown = e => { if (e.key === "Enter") pick(e); };
+  const selRow = $("#rtab tr.sel"); if (selRow) selRow.scrollIntoView({ block: "nearest" });
+  const sf = flagged.find(f => f.id === S.sel);
+  $("#bt").innerHTML = `${sqChip(sel.la, sel.lo)} ${esc(sel.n)}`;
+  $("#band").innerHTML = bandChart(o.bands[S.sel], sf.b, sf.cap, step, t0) + `<p class="cap">Real bikes shown up to ${clock}. The shaded range (10th to 90th percentile) held the real count ${pct(EV.backtest.coverage_q10_q90)} of the time over the week.</p>`;
+}
+function replayTip(p, f, step, t0) {
+  const out = f && f.hit && f.ze <= Math.min(step, 4) ? `<br><b>Empty by ${hhmm(t0, f.ze * 15)}</b>` : "";
+  return `${sqChip(p.la, p.lo)} <b>${esc(p.n)}</b>${f ? `<br>${t0}: ${f.b} bikes of ${f.cap}<br>Flagged for the dispatcher` : ""}<br>Peak 15-min risk, no bikes: ${pct(p.pe)}${out}`;
+}
+function bandChart(b, now, cap, step, t0) {
+  const W = 560, H = 190, L = 34, Rr = 14, T = 14, B = 28, n = 9, x = i => L + (W - L - Rr) * i / (n - 1);
+  const top = Math.max(6, cap || 0, now, ...b.q90, ...b.actual.filter(v => v != null));
+  const y = v => T + (H - T - B) * (1 - v / top);
+  let s = "";
+  [0, Math.round(top / 2), Math.round(top)].forEach(v => { s += `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="${v === 0 ? "var(--vide)" : "#e7e9ee"}" stroke-width="${v === 0 ? 1.5 : 1}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5f6673">${v}</text>`; });
+    if (cap && cap <= top) s += `<line x1="${L}" x2="${W - Rr}" y1="${y(cap)}" y2="${y(cap)}" stroke="var(--plein)" stroke-width="1.5"/><text x="${W - Rr}" y="${y(cap) + 13}" text-anchor="end" font-size="11" font-weight="600" fill="var(--plein)">full: no free dock (${cap})</text>`;
+  const band = b.q90.map((v, k) => `${x(k + 1)},${y(v)}`).join(" ") + " " + b.q10.map((v, k) => `${x(k + 1)},${y(v)}`).reverse().join(" ");
+  s += `<polygon points="${x(0)},${y(now)} ${band}" fill="var(--vide-wash)"/>`;
+  s += `<polyline points="${x(0)},${y(now)} ${b.q50.map((v, k) => `${x(k + 1)},${y(v)}`).join(" ")}" fill="none" stroke="var(--vide)" stroke-width="2" stroke-dasharray="4 3"/>`;
+  s += `<line x1="${x(4)}" x2="${x(4)}" y1="${T}" y2="${H - B}" stroke="#b9bfca" stroke-dasharray="2 3"/><text x="${x(4) + 4}" y="${H - B - 6}" font-size="11" fill="#5f6673">score fixed</text>`;
+  const shown = b.actual.slice(0, step).map((v, k) => v == null ? null : `${x(k + 1)},${y(v)}`).filter(Boolean);
+  s += `<polyline points="${x(0)},${y(now)} ${shown.join(" ")}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
+  const k = Math.min(step, 8), last = k ? b.actual[k - 1] : now;
+  if (last != null) s += `<circle cx="${x(k)}" cy="${y(last)}" r="4.5" fill="var(--ink)" stroke="#fff" stroke-width="2"/>`;
+  [0, 2, 4, 6, 8].forEach(i => s += `<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === 8 ? "end" : "middle"}" font-size="11" fill="#5f6673">${hhmm(t0, i * 15)}</text>`);
+  return `<div class="legend" style="padding:0 0 6px"><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--ink)" stroke-width="2.5"/></svg>Real bikes</span><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--vide)" stroke-width="2" stroke-dasharray="4 3"/></svg>Forecast, median</span><span><svg width="22" height="10"><rect width="22" height="10" fill="var(--vide-wash)"/></svg>Forecast, 10 to 90%</span><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--vide)" stroke-width="1.5"/></svg>No bikes</span></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Forecast band and actual bikes">${s}</svg>`;
+}
+
+/* ========== (c) PLAN AND APPROVE: real gpt-4.1 answers from the A2 evaluation ========== */
+const PLAN_ID = { [MON]: "7f3c2a91", [RETRIED]: "c04be6d2", [FAILED]: "9a1e55b0" }; // sample ids: the app shows proposal["id"]
+const planCase = () => S.plan === "retried" ? RETRIED : S.plan === "failed" ? FAILED : MON;
+const planArm = () => S.llm === "none" ? "greedy" : "llm";
+const arrive = (t, st) => hhmm("00:00", (+t.leave_by.slice(11, 13)) * 60 + (+t.leave_by.slice(14, 16)) + st.eta_min);
+function renderPlan() {
+  const el = $("#plan"), o = planCase(), arm = planArm(), A = AG[o][arm], none = AG[o].none, t0 = otime(o);
+  const showMoves = ["proposed", "retried", "approved", "rejected"].includes(S.plan) && A.moves.length;
+  const moves = (showMoves ? A : AG[MON].llm).moves;
+  const ends = moves.flatMap(m => [[m.from_lat, m.from_lon], [m.to_lat, m.to_lon]]);
+  const la = ends.map(e => e[0]), lo = ends.map(e => e[1]);
+  setView({ lo0: Math.min(...lo) - .02, lo1: Math.max(...lo) + .02, la0: Math.min(...la) - .012, la1: Math.max(...la) + .012 });
+  const oi = ORIGINS.indexOf(o), pts = stationsAt(RP.origins[oi]), byId = new Map(pts.map(p => [p.id, p]));
+  const stopIdx = new Map(); A.trucks.forEach(t => t.stops.filter(s => s.action === "drop").forEach((s, i) => stopIdx.set(s.move_id, [t.truck, i + 1])));
+  let lay = riskLayers(pts);
+  if (showMoves) for (const m of A.moves) {
+    const [t, i] = stopIdx.get(m.move_id) || [1, 0];
+    const x1 = px(m.from_lon), y1 = py(m.from_lat), x2 = px(m.to_lon), y2 = py(m.to_lat);
+    lay += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--action)" stroke-width="3" stroke-linecap="round"/><circle cx="${x1}" cy="${y1}" r="4" fill="#fff" stroke="var(--action)" stroke-width="2"/>`;
+    lay += `<circle cx="${x2}" cy="${y2}" r="12" fill="${t === 1 ? "var(--action)" : "#fff"}" stroke="var(--action)" stroke-width="2"/><text x="${x2}" y="${y2 + 4.5}" text-anchor="middle" font-size="13" font-weight="800" fill="${t === 1 ? "#fff" : "var(--action)"}">${i}</text>`;
+  }
+  el.innerHTML = `<div class="head"><div>${planHead(A, none, t0)}<p class="sub">${olab(o)} (replay of the held-out week). Code found <b>${A.candidates} legal moves</b> (a donor with spare bikes within 1.5 km); the model may only pick from them. Budget: 2 trucks, 3 moves each.</p></div></div>
+    <div class="grid"><div class="sheet">${showMoves ? `<div class="legend"><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--action)" stroke-width="3"/></svg>Truck move, donor (small ring) to station</span><span><span class="stopn">1</span>Truck 1 drop order</span><span><span class="stopn t2">1</span>Truck 2</span><span><i class="dot v"></i>Vide forecast at ${t0}</span></div>` : keyHTML()}
+      <div class="mapwrap">${svgMap("m-plan", lay, null, "Plan map")}</div></div>
+    <div class="stack">${planPanel(o, A, none, t0)}</div></div>`;
+  bindMapHover($("#m-plan"), byId, p => `${sqChip(p.la, p.lo)} <b>${esc(p.n)}</b><br>Peak 15-min risk, no bikes: ${pct(p.pe)}`);
+  bindCalm(el, renderPlan);
+  const ap = $("#approve");
+  if (ap) {
+    const who = $("#who"), phrase = $("#phrase"), why = $("#why"), rj = $("#reject"), id = PLAN_ID[o];
+    who.value = S.who; why.value = S.why;
+    const check = () => { S.who = who.value; S.why = why.value; ap.disabled = !(who.value.trim() && phrase.value.trim() === `approve ${id}`); rj.disabled = !(who.value.trim() && why.value.trim()); };
+    who.oninput = phrase.oninput = why.oninput = check; check();
+    ap.onclick = () => { S.plan = "approved"; render(); };
+    rj.onclick = () => { S.plan = "rejected"; render(); };
+  }
+  el.querySelectorAll("[data-plan]").forEach(b => b.onclick = () => {
+    const to = b.dataset.plan;
+    if (to === "ask") { S.plan = "loading"; render(); setTimeout(() => { if (S.plan === "loading") { S.plan = "proposed"; render(); } }, 1600); return; }
+    if (to === "greedy") S.llm = "none";
+    S.plan = to === "greedy" ? "proposed" : to; render();
+  });
+}
+function planHead(A, none, t0) {
+  const who = esc(S.who.trim() || "the operator");
+  if (S.plan === "approved") return `<p class="lead">Dry run logged by ${who}.<br>Simulated minutes with no bikes: <span class="v">${fmt(A.touched_without)}</span> to <span class="v">${fmt(A.touched_with)}</span> at the 12 stations touched.</p>`;
+  if (S.plan === "rejected") return `<p class="lead">Rejected by ${who}. Nothing was sent; the plan stays in the log, stamped rejected.</p>`;
+  if (S.plan === "empty") return `<p class="lead">No plan yet for ${t0}.</p>`;
+  if (S.plan === "loading") return `<p class="lead">Asking ${modelName(true)} to choose from ${A.candidates} legal moves.</p>`;
+  if (S.plan === "nomoves") return `<p class="lead">No legal moves at this moment, so the model was not asked.</p>`;
+  if (S.plan === "provider") return `<p class="lead">No plan: ${S.llm === "mistral" ? "Mistral" : "OpenAI"} did not answer.</p>`;
+  if (S.plan === "failed" && S.llm !== "none") return `<p class="lead">No plan to approve: the answer failed the validator twice.</p>`;
+  return `<p class="lead">${A.moves.length} moves, ${A.bikes} bikes, 2 trucks. Waiting for a person to decide.</p>`;
+}
+function traceLink(A, label) {
+  if (S.trace !== "on" || !A.trace_url) return `<span class="st" style="color:var(--warn-ink)">${icon("warn", 14)}Not traced${S.trace !== "on" ? ": Langfuse is off" : ""}</span>`;
+  return `<a class="link" style="font-size:.84rem" href="${esc(A.trace_url)}" target="_blank" rel="noopener">${icon("ext", 14)}${label || "Langfuse trace"}</a>`;
+}
+function attemptsList(A) {
+  if (S.llm === "none") return `<ul class="attempts"><li><span class="who">Code only</span><span>Greedy rule: highest risk first, nearest donor, each station once. No language model, no trace.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}valid</span></li></ul>`;
+  const model = S.llm === "mistral" ? "Mistral Large 4" : "gpt-4.1";
+  const rows = A.rejected.map((r, i) => `<li><span class="who">Attempt ${i + 1}</span><span>${model} answered; <b>validator rejected</b>: ${esc(r)}. The model was told why.</span><span class="st" style="color:var(--err-ink)">${icon("x", 14)}rejected</span></li>`);
+  if (A.status === "proposed") rows.push(`<li><span class="who">Attempt ${A.attempts}</span><span>${model} answered; validator: ${A.moves.length} of ${A.moves.length} moves legal, no station twice, no donor overdrawn.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}passed</span></li>`);
+  return `<ul class="attempts">${rows.join("")}</ul><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:4px"><span class="approx" style="margin:0">One trace per run; it holds ${A.attempts === 1 ? "the call and its check" : "both calls and both checks"}.</span>${traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace")}</div>`;
+}
+function routes(A) {
+  return A.trucks.map(t => {
+    const drops = t.stops.filter(s => s.action === "drop");
+    return `<div class="route"><h3>Truck ${t.truck}<span class="muted" style="font-weight:500;font-size:.76rem">leave by <b style="color:var(--ink)">${t.leave_by.slice(11, 16)}</b> · ${t.bikes} bikes · ${t.road_km.toFixed(1)} km · ${t.late_min ? `<b style="color:var(--err-ink)">${t.late_min} min late</b>` : "on time"}</span></h3>
+    <table class="rt"><colgroup><col style="width:30px"><col><col><col style="width:40px"><col style="width:54px"><col style="width:50px"></colgroup><thead><tr><th>#</th><th>From (donor)</th><th>To (at risk)</th><th class="n">bikes</th><th class="n">arrive</th><th class="n">due</th></tr></thead><tbody>` +
+    drops.map((st, i) => { const m = A.moves.find(x => x.move_id === st.move_id); return `<tr><td><span class="stopn${t.truck === 2 ? " t2" : ""}">${i + 1}</span></td><td class="name" title="${esc(m.from_name)}">${sqChip(m.from_lat, m.from_lon)} ${esc(m.from_name)}</td><td class="name" title="${esc(m.to_name)}">${sqChip(m.to_lat, m.to_lon)} ${esc(m.to_name)}</td><td class="n">${st.bikes}</td><td class="n"><b>${arrive(t, st)}</b></td><td class="n">${hhmm(otime(planCase()), st.deadline_min)}</td></tr>`; }).join("") + `</tbody></table></div>`; }).join("");
+}
+function planPanel(o, A, none, t0) {
+  const id = PLAN_ID[o], arm = S.llm === "none" ? "greedy, no model" : modelName();
+  const mistralNote = S.llm === "mistral" ? `<div class="call warn">${icon("warn")}<div><b>Layout preview.</b> No Mistral run exists yet; the answer below is the real gpt-4.1 answer, shown under the Mistral label only to check the layout.</div></div>` : "";
+  if (S.plan === "empty") return `<div class="sheet"><header><h2>Plan</h2></header><div class="body">
+    <p style="margin:0 0 12px">The model picks moves from the ${A.candidates} that code already proved possible, then explains. A validator re-checks every number. Nothing moves until a person approves.</p>
+    <button class="btn" data-plan="ask">Ask ${S.llm === "none" ? "for the greedy plan" : modelName(true)}</button></div></div>`;
+  if (S.plan === "loading") return `<div class="sheet"><header><h2>Plan</h2><span class="hint">usually 5 to 15 s, gives up after 120 s</span></header><div class="body">
+    <div class="call info">${icon("info")}<div>Sent ${A.candidates} legal moves to <b>${modelName()}</b>. ${S.trace === "on" ? "Trace opened in Langfuse." : "Tracing is off."}</div></div>${skelRows(4)}
+    <p class="approx">No Cancel button: the app cannot discard a call already in flight. It stops waiting after 120 s (the HTTP timeout in agent.py).</p></div></div>`;
+  if (S.plan === "nomoves") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp dry">no legal moves</span> ${fixture()}</header><div class="body">
+    <div class="call info">${icon("info")}<div><b>Code found 0 legal moves.</b> No station within 1.5 km of an at-risk station has spare bikes, so there is nothing to choose from. The model was not called; nothing is logged as a proposal.</div></div>
+    <p class="approx">Fixture state: none of the 28 recorded moments had zero candidates (fewest: ${Math.min(...ORIGINS.map(x => AG[x].llm.candidates))}).</p></div></div>`;
+  if (S.plan === "provider") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp inv">no answer</span> ${fixture()}</header><div class="body">
+    <div class="call err">${icon("x")}<div><b>${S.llm === "mistral" ? "Mistral" : "OpenAI"} did not answer within 120 s</b> (timeout). The validator never ran; there is no proposal to approve. The failed call is in the trace.</div></div>
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Try again</button><button class="btn ghost" data-plan="greedy">Show the greedy plan instead</button></div>
+    <p class="approx">The greedy plan is code only and is labelled greedy wherever it appears, never with a model name.</p></div></div>`;
+  if (S.plan === "failed" && S.llm !== "none") return `<div class="sheet"><header><h2>Plan ${id}</h2><span class="stamp inv">invalid ×2</span><span class="hint">${esc(arm)}</span></header><div class="body">
+    ${mistralNote}${attemptsList(A)}
+    <div class="call err" style="margin-top:10px">${icon("x")}<div><b>Rejected twice; counted as no moves.</b> Both answers are in the action log as <i>invalid</i>. This happened at 4 of 28 recorded moments.</div></div>
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Ask again</button><button class="btn ghost" data-plan="greedy">Show the greedy plan instead</button></div></div></div>`;
+  const header = `<header><h2>Plan ${id}</h2>${S.plan === "approved" ? `<span class="stamp ok">approved</span><span class="stamp dry">dry run logged</span>` : S.plan === "rejected" ? `<span class="stamp no">rejected</span>` : `<span class="stamp prop">proposed</span>`}<span class="hint">${S.llm === "none" ? `<span class="chip warn">${icon("warn", 13)}greedy, no model</span>` : `by ${esc(arm)} · confidence ${A.confidence}`}</span></header>`;
+  const who = esc(S.who.trim());
+  let decision;
+  if (S.plan === "approved") decision = `<div class="call okc" style="margin-top:10px">${icon("check")}<div>Approved by <b>${who}</b> at ${hhmm(t0, 2)}. Dry run: ${A.moves.length} moves, ${A.bikes} bikes written to vp.action_log. No truck received anything.</div></div>`;
+  else if (S.plan === "rejected") decision = `<div class="call err" style="margin-top:10px">${icon("x")}<div>Rejected by <b>${who}</b> at ${hhmm(t0, 2)}: “${esc(S.why.trim())}”. Logged as <i>rejected</i>; no dry run, nothing sent.</div></div>
+    <div style="margin-top:10px"><button class="btn ghost sm" data-plan="empty">Ask for a new plan</button></div>`;
+  else decision = `<div style="border-top:1px solid var(--rule);margin-top:10px;padding-top:10px"><div class="decide">
+      <label class="field">Your name<input id="who" placeholder="e.g. Camille, dispatch" autocomplete="off"></label>
+      <label class="field">Type exactly: approve ${id}<input id="phrase" placeholder="approve ${id}" autocomplete="off"></label>
+      <button class="btn" id="approve" disabled>Approve dry run</button>
+      <div class="row2"><label class="field" style="flex:1">Or reject, with a reason<input id="why" placeholder="e.g. truck 2 is at the depot" autocomplete="off"></label><button class="btn danger" id="reject" disabled>Reject</button></div></div>
+      <p class="approx">Approve logs a dry run only: no truck receives it.</p></div>`;
+  const whatif = S.plan === "approved" ? `<div class="sheet"><header><h2>What would these moves have changed?</h2><span class="hint">same recorded two hours, ${t0} to ${hhmm(t0, 120)}, with and without</span></header><div class="body"><div class="whatif">
+      <div class="stack" style="gap:10px">
+        <div class="wi"><div class="v">${fmt(A.touched_without)} <small>to</small> ${fmt(A.touched_with)}</div><div class="l"><i class="dot v"></i> station-minutes with no bikes at the 12 stations touched (6 receivers, 6 donors)</div></div>
+        <div class="wi"><div class="v" style="font-size:1.4rem">${fmt(none.zero_bike_min)} <small>to</small> ${fmt(A.zero_bike_min)}</div><div class="l">the same, whole network (${fmt(EV.backtest.stations)} stations)</div></div>
+        <div class="wi"><div class="v" style="font-size:1.4rem">${fmt(A.donor_min)} <small>min</small></div><div class="l">donors left empty by the plan (inside both numbers above)</div></div>
+        <div class="wi"><div class="v" style="font-size:1.4rem">${fmt(none.no_dock_min)} <small>to</small> ${fmt(A.no_dock_min)}</div><div class="l"><i class="dot p"></i> station-minutes with no free dock, whole network</div></div></div>
+      <div class="assume"><p><b>Delivery timing:</b> the simulation adds every delivery from ${hhmm(t0, 15)}. The trucks would really arrive between ${A.trucks.flatMap(t => t.stops.filter(s => s.action === "drop").map(s => arrive(t, s))).sort()[0]} and ${A.trucks.flatMap(t => t.stops.filter(s => s.action === "drop").map(s => arrive(t, s))).sort().pop()}, so this is a best case.</p>
+        <p><b>Riders unchanged:</b> it shifts each station's recorded curve by the bikes moved. Riders who would have taken the extra bikes are not modelled, so it counts minutes with zero bikes, not trips.</p></div></div></div></div>` : "";
+  const why = S.llm === "none"
+    ? `<p style="margin:0">Greedy rule, no language model: highest chance of running out first, nearest donor, each station served once.</p>`
+    : `<p style="margin:0 0 2px;font-size:.84rem;line-height:1.4">“${esc(A.rationale)}”</p><p class="approx" style="margin-top:2px">The model's own words, ${S.llm === "mistral" ? "from the gpt-4.1 run" : "gpt-4.1"}, ${olab(o)}.</p>`;
+  return `${mistralNote}<div class="sheet">${header}<div class="body" style="padding-top:8px">${attemptsList(A)}${decision}</div></div>${whatif}
+    <div class="sheet"><header><h2>Why, and the truck routes</h2><span class="hint">${A.trucks.length} trucks · 15 km/h, roads 1.3 × straight line, 5 min a stop</span></header><div class="body" style="padding-top:6px">${why}${routes(A)}
+    <p class="approx">Arrive = leave-by plus route time. Due = when the station is forecast to run out. From planner.assign_trucks.</p></div></div>`;
+}
+
+/* ========== (d) EVALUATION ========== */
+function renderEval() {
+  const bt = EV.backtest, al = bt.alert_budget.methods, ag = EV.agent, pr = ag.paired;
+  const T = al.timestral, P = al.persistence, n = bt.origins * 30;
+  const o = ORIGINS[S.evalCase], c = EV.per_origin_hits[S.evalCase], arms = AG[o];
+  const cal = EV.calibration, b25 = cal.raw.bins.find(b => b.lo === 0.2);
+  $("#eval").innerHTML = `<div class="head"><div><p class="lead">${T.hits} of ${fmt(n)} Timestral alerts hit (${pct(T.precision)} vs ${pct(P.precision)} for “fewest bikes now”).</p>
+    <p class="sub">Held-out week 28 Nov to 4 Dec 2026, after Timestral's release: 28 forecast moments × 30 alerts, ${fmt(bt.stations)} stations. Protocol frozen before the full backtest (PROTOCOL.md, sha256 ${bt.protocol_sha256.slice(0, 8)}). Disclosed: one held-out moment (1 Dec 08:00, not one of the 28) ran once as a smoke test before the rules were written; no parameter changed after it.</p></div>
+    <div class="prov plain"><span class="pill">${icon("check", 14)}Pass line met</span><br>Precision above “fewest bikes now” <b>and</b> 60-minute error at most 0.9 of it. Gap +${Math.round((T.precision - P.precision) * 1000) / 10} points (95% CI ${EV.diff_ci95.map(v => (v * 100).toFixed(1)).join(" to ")}); error ratio ${bt.mae60_ratio_vs_persistence} (CI ${EV.ratio_ci95.map(v => v.toFixed(3)).join(" to ")}). Only Vide is scored; Plein is not in the backtest.</div></div>
+  <div class="evalgrid">
+    <div class="sheet"><header><h2>Alerts that really ran out within the hour</h2><span class="hint">hits of 840</span></header><div class="body">${precisionChart(al, EV.method_ci95, n)}
+      <p class="cap">Whiskers: 95% interval, resampling the 28 moments 10,000 times. ${pct(T.recall)} of all ${fmt(bt.alert_budget.positives)} run-outs were caught: 30 alerts cannot cover every one.</p></div></div>
+    <div class="sheet"><header><h2>Forecast error by time ahead</h2><span class="hint">mean absolute error, bikes</span></header><div class="body">${maeChart(bt.mae_by_horizon_min)}
+      <p class="cap">At 60 minutes Timestral misses by ${bt.mae_by_horizon_min.timestral[3].toFixed(2)} bikes, “bikes stay the same” by ${bt.mae_by_horizon_min.persistence[3].toFixed(2)}.</p></div></div>
+    <div class="sheet"><header><h2>Before calibration the forecast is under-confident</h2></header><div class="body">${calibChart(cal)}
+      <p class="cap">When the raw forecast said ${pct(b25.mean_pred)}, ${pct(b25.observed)} ran out. An isotonic fit on the week before (21 to 28 Nov) brings the calibration error from ${cal.raw.ece.toFixed(4)} to ${cal.isotonic.ece.toFixed(4)} on this week. The likely range held the real count ${pct(bt.coverage_q10_q90)} of the time (aim 80%).</p></div></div>
+    <div class="sheet wide"><header><h2>Does the agent help? Station-minutes with no bikes, whole network, 2 h after each moment</h2><span class="hint">paired over the 28 moments, mean per moment, 95% CI</span></header><div class="body">${armChart(pr)}
+      <p class="cap">Lower is better. The LLM arm is <b>OpenAI gpt-4.1 standing in for Mistral Large 4</b>. It left stations empty ${pr.llm_minus_greedy.zero_bike_min.mean_per_origin} more station-minutes per moment than the greedy rule, but had ${-pr.llm_minus_greedy.no_dock_min.mean_per_origin} fewer no-dock minutes. ${ag.per_arm.llm.status.invalid} of 28 LLM plans were still invalid after one retry and count as no moves; the retry fixed ${ag.per_arm.llm.fixed_by_retry} of ${ag.per_arm.llm.retries} rejected first answers. Simulation: ${esc(ag.replay_caveat)}</p></div></div>
+    <div class="sheet"><header><h2>Inspect one moment</h2></header><div class="body">
+      <label class="field">Moment<select id="ec">${ORIGINS.map((x, i) => `<option value="${i}"${i === S.evalCase ? " selected" : ""}>${olab(x)}${AG[x].llm.status === "invalid" ? " · LLM invalid" : ""}</option>`).join("")}</select></label>
+      <table style="margin-top:10px"><colgroup><col><col style="width:96px"></colgroup><tbody>
+        <tr><td>Stations that ran out within the hour</td><td class="n">${c.positives}</td></tr>
+        <tr><td><b>Timestral alerts that hit</b></td><td class="n"><b>${c.hits.timestral} / 30</b></td></tr>
+        <tr><td>Fewest bikes now</td><td class="n">${c.hits.persistence} / 30</td></tr>
+        <tr><td>Same time last week</td><td class="n">${c.hits.seasonal_week} / 30</td></tr>
+        <tr><td>Random</td><td class="n">${c.hits.random} / 30</td></tr>
+        <tr><td colspan="2" class="muted" style="font-size:.72rem;padding-top:12px">No-bike station-minutes, whole network</td></tr>
+        <tr><td>No action</td><td class="n">${fmt(arms.none.zero_bike_min)}</td></tr>
+        <tr><td>Greedy, ${arms.greedy.moves.length} moves</td><td class="n">${fmt(arms.greedy.zero_bike_min)}</td></tr>
+        <tr><td>LLM stand-in, ${arms.llm.status === "invalid" ? `<span class="tag">invalid after retry</span>` : `${arms.llm.moves.length} moves${arms.llm.attempts > 1 ? ", after retry" : ""}`}</td><td class="n">${fmt(arms.llm.zero_bike_min)}</td></tr></tbody></table>
+      <p class="cap">${arms.llm.status === "invalid" ? `Last rejection: ${esc(arms.llm.reason)}. ` : ""}${traceLink(arms.llm, "LLM trace for this moment")}</p></div></div>
+  </div>`;
+  $("#ec").onchange = e => { S.evalCase = +e.target.value; renderEval(); };
+}
+function precisionChart(al, ci, n) {
+  const rows = [["timestral", "Timestral"], ["persistence", "Fewest bikes now"], ["seasonal_week", "Same time last week"], ["random", "Random 30"]];
+  const W = 420, rh = 40, L = 140, H = rows.length * rh + 24, x = v => L + (W - L - 74) * v / .7;
+  let s = [0, .2, .4, .6].map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 22}" stroke="#eceef2"/><text x="${x(v)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5f6673">${v * 100}%</text>`).join("");
+  rows.forEach(([k, lab], i) => {
+    const y0 = i * rh + 8, v = al[k].precision, c = ci[k], hot = k === "timestral", ym = y0 + 12;
+    s += `<text x="${L - 10}" y="${y0 + 16}" text-anchor="end" font-size="13" font-weight="${hot ? 700 : 500}" fill="var(--ink)">${lab}</text>`;
+    s += `<rect x="${x(0)}" y="${y0 + 3}" width="${x(v) - x(0)}" height="18" rx="3" fill="${hot ? "#5b6170" : "#c3c8d1"}"/>`;
+    s += `<line x1="${x(c[0])}" x2="${x(c[1])}" y1="${ym}" y2="${ym}" stroke="var(--ink)" stroke-width="1.6"/><line x1="${x(c[0])}" x2="${x(c[0])}" y1="${ym - 6}" y2="${ym + 6}" stroke="var(--ink)" stroke-width="1.6"/><line x1="${x(c[1])}" x2="${x(c[1])}" y1="${ym - 6}" y2="${ym + 6}" stroke="var(--ink)" stroke-width="1.6"/>`;
+    s += `<text x="${x(c[1]) + 7}" y="${y0 + 16}" font-size="12.5" font-weight="${hot ? 700 : 600}" fill="var(--ink)">${al[k].hits} · ${pct(v)}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Hits of 840 alerts by method">${s}</svg>`;
+}
+function maeChart(m) {
+  const W = 440, H = 214, L = 30, Rr = 18, T = 12, B = 26, x = i => L + (W - L - Rr) * i / 7, y = v => T + (H - T - B) * (1 - v / 6);
+  let s = [0, 2, 4, 6].map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="#eceef2"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5f6673">${v}</text>`).join("");
+  [0, 3, 7].forEach(i => s += `<text x="${x(i)}" y="${H - 7}" text-anchor="${i === 7 ? "end" : "middle"}" font-size="11" fill="#5f6673">${m.minutes[i]} min</text>`);
+  const ser = [["seasonal_week", "Same time last week", "#7d8491", "2 4"], ["persistence", "Bikes stay the same", "#5f6673", "6 4"], ["timestral", "Timestral", "var(--ink)", ""]];
+  ser.forEach(([k, lab, col, dash]) => { const v = m[k]; s += `<polyline points="${v.map((a, i) => `${x(i)},${y(a)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="${dash ? 1.8 : 2.6}"${dash ? ` stroke-dasharray="${dash}"` : ""} stroke-linejoin="round"/>`; });
+  s += `<text x="${x(7)}" y="${y(m.seasonal_week[7]) - 8}" text-anchor="end" font-size="11.5" fill="var(--ink-2)">Same time last week</text>`;
+  s += `<text x="${x(7)}" y="${y(m.persistence[7]) - 8}" text-anchor="end" font-size="11.5" fill="var(--ink-2)">Bikes stay the same</text>`;
+  s += `<text x="${x(7)}" y="${y(m.timestral[7]) + 18}" text-anchor="end" font-size="11.5" font-weight="700" fill="var(--ink)">Timestral</text>`;
+  s += `<line x1="${x(3)}" x2="${x(3)}" y1="${y(m.persistence[3]) - 4}" y2="${y(m.timestral[3]) + 4}" stroke="var(--ink)" stroke-width="1"/><circle cx="${x(3)}" cy="${y(m.timestral[3])}" r="4" fill="var(--ink)"/><circle cx="${x(3)}" cy="${y(m.persistence[3])}" r="4" fill="#fff" stroke="#5f6673" stroke-width="2"/>`;
+  s += `<text x="${x(3) - 8}" y="${y(m.persistence[3]) - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">60 min: ${m.timestral[3].toFixed(2)} vs ${m.persistence[3].toFixed(2)} bikes</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Mean absolute error by horizon">${s}</svg>`;
+}
+function calibChart(cal) {
+  const W = 420, H = 236, L = 44, B = 40, T = 12, Rr = 16, x = v => L + (W - L - Rr) * v, y = v => T + (H - T - B) * (1 - v);
+  let s = [0, .5, 1].map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="#eceef2"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5f6673">${v * 100}%</text><text x="${x(v)}" y="${H - 24}" text-anchor="${v === 1 ? "end" : "middle"}" font-size="11" fill="#5f6673">${v * 100}%</text>`).join("");
+  s += `<text x="${(L + W - Rr) / 2}" y="${H - 6}" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ink-2)">Forecast probability</text><text x="12" y="${(T + H - B) / 2}" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ink-2)" transform="rotate(-90 12 ${(T + H - B) / 2})">Observed rate</text>`;
+  s += `<line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+  const pts = (bins, col, fill) => bins.filter(b => b.n >= 30).map(b => `<circle cx="${x(b.mean_pred)}" cy="${y(b.observed)}" r="5" fill="${fill}" stroke="${col}" stroke-width="2"><title>Forecast ${pct(b.mean_pred)}, observed ${pct(b.observed)}, ${fmt(b.n)} cases</title></circle>`).join("");
+  const line = (bins, col, dash) => `<polyline points="${bins.filter(b => b.n >= 30).map(b => `${x(b.mean_pred)},${y(b.observed)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="1.5"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+  s += line(cal.isotonic.bins, "#5f6673", "") + pts(cal.isotonic.bins, "#5f6673", "#fff") + line(cal.raw.bins, "var(--vide)", "") + pts(cal.raw.bins, "var(--vide)", "var(--vide)");
+  const b = cal.raw.bins.find(z => z.lo === 0.2);
+  s += `<line x1="${x(b.mean_pred) - 3}" y1="${y(b.observed) - 4}" x2="${x(.12)}" y2="${y(.74)}" stroke="var(--vide)"/><text x="${x(.02)}" y="${y(.78)}" font-size="11.5" font-weight="700" fill="var(--vide)">said ${pct(b.mean_pred)}, ${pct(b.observed)} ran out</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Calibration, raw and isotonic">${s}</svg><div class="legend" style="padding:0"><span><i class="dot v"></i>Raw forecast</span><span><i class="dot" style="border:2px solid #5f6673"></i>After isotonic fit</span><span class="muted">bins with 30+ cases; ${fmt(cal.rows)} held-out rows</span></div>`;
+}
+function armChart(pr) {
+  const rows = [["Greedy minus no action", pr.greedy_minus_none], ["LLM stand-in minus no action", pr.llm_minus_none], ["LLM stand-in minus greedy", pr.llm_minus_greedy]];
+  const panel = (key, title, x0, w, lo, hi, ticks) => {
+    const x = v => x0 + w * (v - lo) / (hi - lo);
+    let s = `<text x="${x0}" y="12" font-size="12" font-weight="700" fill="var(--ink)">${title}</text>`;
+    s += ticks.map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="22" y2="${22 + rows.length * 34}" stroke="${v === 0 ? "var(--ink-2)" : "#eceef2"}"/><text x="${x(v)}" y="${22 + rows.length * 34 + 14}" text-anchor="middle" font-size="11" fill="#5f6673">${v > 0 ? "+" : ""}${v}</text>`).join("");
+    rows.forEach(([, d], i) => {
+      const r = d[key], yy = 22 + i * 34 + 17, c = r.ci95;
+      s += `<line x1="${x(c[0])}" x2="${x(c[1])}" y1="${yy}" y2="${yy}" stroke="var(--ink)" stroke-width="1.6"/><line x1="${x(c[0])}" x2="${x(c[0])}" y1="${yy - 6}" y2="${yy + 6}" stroke="var(--ink)" stroke-width="1.6"/><line x1="${x(c[1])}" x2="${x(c[1])}" y1="${yy - 6}" y2="${yy + 6}" stroke="var(--ink)" stroke-width="1.6"/>`;
+      s += `<circle cx="${x(r.mean_per_origin)}" cy="${yy}" r="5.5" fill="var(--ink)" stroke="#fff" stroke-width="1.5"/><text x="${c[1] < 0 ? x(c[0]) - 8 : x(c[1]) + 8}" text-anchor="${c[1] < 0 ? "end" : "start"}" y="${yy + 4}" font-size="12" font-weight="700" fill="var(--ink)">${r.mean_per_origin > 0 ? "+" : ""}${r.mean_per_origin}</text>`;
+    });
+    return s;
+  };
+  const W = 900, L = 210, H = 22 + rows.length * 34 + 22;
+  let s = rows.map(([lab], i) => `<text x="${L - 14}" y="${22 + i * 34 + 21}" text-anchor="end" font-size="13" font-weight="600" fill="var(--ink)">${lab}</text>`).join("");
+  s += panel("zero_bike_min", "No bikes (min per moment)", L + 10, 330, -360, 100, [-300, -200, -100, 0, 100]);
+  s += panel("no_dock_min", "No free dock (min per moment)", L + 400, 250, -60, 25, [-50, -25, 0, 25]);
+  const tot = EV.agent.per_arm;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Paired differences between arms">${s}</svg>
+    <table style="margin-top:6px;font-size:.8rem"><thead><tr><th>Totals over 28 moments</th><th class="n">no bikes</th><th class="n">no free dock</th><th class="n">donors emptied</th><th class="n">moves</th></tr></thead><tbody>
+    ${["none", "greedy", "llm"].map(a => `<tr><td>${{ none: "No action", greedy: "Greedy rule (code only)", llm: "LLM: OpenAI gpt-4.1 stand-in" }[a]}</td><td class="n">${fmt(tot[a].zero_bike_min)}</td><td class="n">${fmt(tot[a].no_dock_min)}</td><td class="n">${fmt(tot[a].donor_emptied_min)}</td><td class="n">${tot[a].moves}</td></tr>`).join("")}</tbody></table>`;
+}
+
+/* ========== (e) ACTION LOG ========== */
+function logRows() {
+  const mon = AG[MON].llm, re = AG[RETRIED].llm, fa = AG[FAILED].llm, model = "openai:gpt-4.1";
+  const who = S.who.trim() || "Camille";
+  return [
+    [RETRIED, "07:00:41", PLAN_ID[RETRIED], "proposed", `agent:${model}`, `${re.moves.length} moves, ${re.bikes} bikes, after 1 retry (${re.rejected[0]})`, re, false],
+    [FAILED, "07:00:38", PLAN_ID[FAILED], "invalid", "guardrail", `2 attempts: ${fa.rejected.join("; then ")}`, fa, false],
+    [MON, "07:00:52", PLAN_ID[MON], "proposed", `agent:${model}`, `${mon.moves.length} moves, ${mon.bikes} bikes`, mon, false],
+    [MON, "07:02:10", PLAN_ID[MON], "approved", `human:${who}`, `typed “approve ${PLAN_ID[MON]}”`, null, true],
+    [MON, "07:02:11", PLAN_ID[MON], "executed_dry_run", "system", `${mon.moves.length} moves recorded, no truck sent`, null, true],
+  ].sort((a, b) => (a[0] + a[1]) < (b[0] + b[1]) ? -1 : 1);
+}
+const STAMP = { proposed: ["prop", "proposed"], invalid: ["inv", "invalid"], approved: ["ok", "approved"], rejected: ["no", "rejected"], executed_dry_run: ["dry", "dry run"] };
+function renderLog() {
+  const all = logRows(), rows = all.filter(r => S.logFilter === "all" || r[3] === S.logFilter);
+  $("#log").innerHTML = `<div class="head"><div><p class="lead">${all.length} events, ${all.filter(r => r[3] === "executed_dry_run").length} dry run, <span class="v">0</span> real truck moves.</p>
+    <p class="sub">Every proposal, check, decision and dry run, in order, from the ClickHouse table vp.action_log (Store.events()). Nothing is deleted: a rejected plan stays, stamped.</p></div></div>
+    <div class="sheet"><header><h2>Events</h2><span role="group" aria-label="Filter events" style="margin-left:auto;display:inline-flex;gap:6px;flex-wrap:wrap">${["all", "proposed", "invalid", "approved", "rejected", "executed_dry_run"].map(f => `<button class="btn ghost sm" data-f="${f}" aria-pressed="${S.logFilter === f}">${f === "all" ? "All" : STAMP[f][1]}</button>`).join("")}</span></header>
+    <div class="body"><table><colgroup><col style="width:178px"><col style="width:86px"><col style="width:110px"><col style="width:160px"><col><col style="width:150px"></colgroup><thead><tr><th>Moment, time</th><th>Plan</th><th>Event</th><th>Actor</th><th>Detail</th><th>Trace</th></tr></thead><tbody>${rows.map(r => `<tr><td class="n" style="text-align:left">${olab(r[0]).replace(/, \d\d:\d\d$/, "")}, ${r[1]}</td><td><code>${r[2]}</code></td><td><span class="stamp ${STAMP[r[3]][0]}">${STAMP[r[3]][1]}</span></td><td>${esc(r[4])}${r[7] ? ` ${fixture("sample")}` : ""}</td><td>${esc(r[5])}</td><td>${r[6] ? traceLink(r[6], "Langfuse") : `<span class="muted">no model call</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="padding:20px">No ${STAMP[S.logFilter][1]} events yet.</td></tr>`}</tbody></table>
+    <p class="approx">Proposed and invalid rows carry the real gpt-4.1 answers, reasons and Langfuse traces from the A2 evaluation (results/agent_eval.parquet). Plan ids, clock times and the approval rows are sample values for the wireframe; the app reads them from vp.action_log.</p></div></div>`;
+  $("#log").querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.logFilter = b.dataset.f; renderLog(); });
+}
+
+/* ---------- render ---------- */
+function render() {
+  chips(); wf();
+  ({ live: renderLive, replay: renderReplay, plan: renderPlan, eval: renderEval, log: renderLog })[S.tab]();
+}
+const start = (location.hash || "#/live").replace(/^#\/?/, "");
+go(["live", "replay", "plan", "eval", "log"].includes(start) ? start : "live");
