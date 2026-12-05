@@ -37,6 +37,20 @@ def decide(store: Store, action_id: str, operator: str, typed: str) -> str:
     return event
 
 
+def reject(store: Store, action_id: str, operator: str, reason: str) -> str:
+    """Record a human rejection with its reason. Never parses the reason as a phrase, so a
+    reason that happens to read "approve {id}" still logs `rejected`."""
+    if not operator.strip():
+        raise ApprovalError("a dispatcher name is required")
+    if not reason.strip():
+        raise ApprovalError("a reason is required to reject")
+    status = store.status(action_id)
+    if status != "proposed":
+        raise ApprovalError(f"action {action_id} is {status or 'unknown'}, not awaiting a decision")
+    store.log_event(action_id, "rejected", f"human:{operator.strip()}", {"reason": reason.strip()[:300]})
+    return "rejected"
+
+
 def execute(store: Store, action_id: str) -> str:
     ev = store.events(action_id)
     if ev.empty or ev.event.iloc[-1] != "approved" or not str(ev.actor.iloc[-1]).startswith("human:"):
