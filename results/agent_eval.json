@@ -1,0 +1,210 @@
+{
+  "origins": 28,
+  "arms": [
+    "none",
+    "greedy",
+    "llm"
+  ],
+  "metric_units": "station-minutes over all stations on the grid, 2 h after each origin (15-min slots)",
+  "lower_is_better": [
+    "zero_bike_min",
+    "no_dock_min",
+    "donor_emptied_min"
+  ],
+  "per_arm": {
+    "none": {
+      "cases": 28,
+      "moves": 0,
+      "bikes": 0,
+      "zero_bike_min": 243180,
+      "no_dock_min": 125850,
+      "donor_emptied_min": 0
+    },
+    "greedy": {
+      "cases": 28,
+      "moves": 168,
+      "bikes": 655,
+      "zero_bike_min": 236535,
+      "no_dock_min": 125730,
+      "donor_emptied_min": 105
+    },
+    "llm": {
+      "cases": 28,
+      "moves": 144,
+      "bikes": 580,
+      "zero_bike_min": 237855,
+      "no_dock_min": 125145,
+      "donor_emptied_min": 90,
+      "llm_calls": 38,
+      "retries": 10,
+      "fixed_by_retry": 6,
+      "status": {
+        "proposed": 24,
+        "invalid": 4
+      },
+      "counted_as_none": 4,
+      "invalid_cases": [
+        {
+          "origin": "2026-11-28 17:00:00+01:00",
+          "status": "invalid",
+          "reason": "Ramponeau - Belleville would give more than its 5 spare bikes"
+        },
+        {
+          "origin": "2026-12-02 09:00:00+01:00",
+          "status": "invalid",
+          "reason": "Batignolles - Rome would give more than its 3 spare bikes"
+        },
+        {
+          "origin": "2026-12-03 12:00:00+01:00",
+          "status": "invalid",
+          "reason": "Didot - Mariniers would give more than its 6 spare bikes"
+        },
+        {
+          "origin": "2026-12-04 07:00:00+01:00",
+          "status": "invalid",
+          "reason": "Place de Passy is served twice"
+        }
+      ]
+    }
+  },
+  "paired": {
+    "llm_minus_greedy": {
+      "zero_bike_min": {
+        "mean_per_origin": 47.1,
+        "ci95": [
+          12.9,
+          85.7
+        ],
+        "total": 1320,
+        "a_lower": 10,
+        "a_higher": 16,
+        "tied": 2
+      },
+      "no_dock_min": {
+        "mean_per_origin": -20.9,
+        "ci95": [
+          -35.4,
+          -8.0
+        ],
+        "total": -585,
+        "a_lower": 9,
+        "a_higher": 1,
+        "tied": 18
+      },
+      "donor_emptied_min": {
+        "mean_per_origin": -0.5,
+        "ci95": [
+          -1.6,
+          0.0
+        ],
+        "total": -15,
+        "a_lower": 1,
+        "a_higher": 0,
+        "tied": 27
+      }
+    },
+    "greedy_minus_none": {
+      "zero_bike_min": {
+        "mean_per_origin": -237.3,
+        "ci95": [
+          -281.8,
+          -193.9
+        ],
+        "total": -6645,
+        "a_lower": 28,
+        "a_higher": 0,
+        "tied": 0
+      },
+      "no_dock_min": {
+        "mean_per_origin": -4.3,
+        "ci95": [
+          -10.7,
+          -0.5
+        ],
+        "total": -120,
+        "a_lower": 4,
+        "a_higher": 0,
+        "tied": 24
+      },
+      "donor_emptied_min": {
+        "mean_per_origin": 3.8,
+        "ci95": [
+          1.1,
+          7.5
+        ],
+        "total": 105,
+        "a_lower": 0,
+        "a_higher": 5,
+        "tied": 23
+      }
+    },
+    "llm_minus_none": {
+      "zero_bike_min": {
+        "mean_per_origin": -190.2,
+        "ci95": [
+          -240.0,
+          -142.0
+        ],
+        "total": -5325,
+        "a_lower": 24,
+        "a_higher": 0,
+        "tied": 4
+      },
+      "no_dock_min": {
+        "mean_per_origin": -25.2,
+        "ci95": [
+          -43.4,
+          -10.2
+        ],
+        "total": -705,
+        "a_lower": 10,
+        "a_higher": 0,
+        "tied": 18
+      },
+      "donor_emptied_min": {
+        "mean_per_origin": 3.2,
+        "ci95": [
+          0.5,
+          6.4
+        ],
+        "total": 90,
+        "a_lower": 0,
+        "a_higher": 4,
+        "tied": 24
+      }
+    }
+  },
+  "bootstrap": {
+    "resamples": 10000,
+    "seed": 20261205,
+    "unit": "origin",
+    "ci": "percentile 95%"
+  },
+  "replay_caveat": "A delivery shifts the station's recorded curve (capped at capacity), a pickup lowers the donor's (floored at 0). Riders who would have taken the extra bikes are not modelled, so this counts slots with zero bikes, not lost trips.",
+  "llm_invalid_rule": "an LLM plan still invalid after the one retry, or an API error, counts as no moves",
+  "llm_model": "openai:gpt-4.1",
+  "forecast_model": "mistralai/Timestral-123M",
+  "stations_on_grid": 1285,
+  "started_utc": "2026-12-05T04:50:30+00:00",
+  "langfuse": {
+    "dataset": "videplein-heldout-origins",
+    "run_label": "eval 2026-12-05 04:50Z",
+    "runs": {
+      "none": {
+        "items": 28,
+        "experiment_id": "9e0ef3e8031971da",
+        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=9e0ef3e8031971da"
+      },
+      "greedy": {
+        "items": 28,
+        "experiment_id": "721d7c0914ade87b",
+        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=721d7c0914ade87b"
+      },
+      "llm": {
+        "items": 28,
+        "experiment_id": "daba53e6440abaa3",
+        "url": "https://cloud.langfuse.com/project/cmx9vwx5t02l3ad0jwk1dj5m1/experiments/results?baseline=daba53e6440abaa3"
+      }
+    }
+  }
+}
