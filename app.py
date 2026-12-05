@@ -29,8 +29,12 @@ st.set_page_config(page_title="Vide/Plein", page_icon="🚲", layout="wide")
 FROZEN = "20261205T045046Z-663b8c"  # results/backtest.json run_id
 DEFAULT_MOMENT = pd.Timestamp("2026-11-30 07:00", tz=C.TZ)
 VIDE, PLEIN, ACTION, INK = "#d6393a", "#1f6fd1", "#1b3a6b", "#15171c"
-LO0, LO1, LA0, LA1 = 2.212, 2.488, 48.802, 48.913
-MIN_ZOOM, MAX_ZOOM = 10.2, 16  # 10.2 at 400 px still fits every Velib' station (about 2.15 to 2.57 E, 48.73 to 48.96 N)
+# Atlas frame: every Velib' station (2.165 to 2.538 E, 48.743 to 48.958 N) plus a small margin,
+# cut into 10 columns (A to J) and 8 rows (1 to 8): squares of about 2.8 x 3.1 km.
+LO0, LO1, LA0, LA1 = 2.158, 2.545, 48.737, 48.964
+COLS, NROWS = "ABCDEFGHIJ", 8
+PAGE_ALPHA = 180  # the atlas page lets the basemap streets show through, the data stays darkest
+MIN_ZOOM, MAX_ZOOM = 9.3, 16  # deck.gl zoom (512 px tiles): 9.5 fits the whole atlas frame in a 600 x 400 map
 STEPS = {0: "Forecast", 2: "+30 min", 4: "+60 min, result", 8: "+2 h"}
 TABS = ["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"]
 
@@ -134,9 +138,11 @@ def per_origin(origin: pd.Timestamp) -> dict:
 
 
 def square(lat, lon) -> str:
-    c = int((lon - LO0) / (LO1 - LO0) * 8)
-    r = int((LA1 - lat) / (LA1 - LA0) * 6)
-    return f"{'ABCDEFGH'[min(max(c, 0), 7)]}{min(max(r, 0), 5) + 1}"
+    if lat is None or lon is None or pd.isna(lat) or pd.isna(lon):
+        return ""
+    c = int((lon - LO0) / (LO1 - LO0) * len(COLS))
+    r = int((LA1 - lat) / (LA1 - LA0) * NROWS)
+    return f"{COLS[min(max(c, 0), len(COLS) - 1)]}{min(max(r, 0), NROWS - 1) + 1}"
 
 
 def hm(t: pd.Timestamp) -> str:
@@ -163,20 +169,23 @@ def model_label(name: str | None) -> str:
 def base_layers() -> list[pdk.Layer]:
     arr = pd.DataFrame({"path": [a["p"] for a in paris_outlines()]})
     lines = []
-    for k in range(9):
-        lo = LO0 + (LO1 - LO0) * k / 8
+    nc = len(COLS)
+    for k in range(nc + 1):
+        lo = LO0 + (LO1 - LO0) * k / nc
         lines.append([[lo, LA0], [lo, LA1]])
-    for k in range(7):
-        la = LA1 - (LA1 - LA0) * k / 6
+    for k in range(NROWS + 1):
+        la = LA1 - (LA1 - LA0) * k / NROWS
         lines.append([[LO0, la], [LO1, la]])
-    labels = [{"t": "ABCDEFGH"[k], "pos": [LO0 + (LO1 - LO0) * (k + .5) / 8, LA1 + .004]} for k in range(8)]
-    labels += [{"t": str(k + 1), "pos": [LO0 - .006, LA1 - (LA1 - LA0) * (k + .5) / 6]} for k in range(6)]
+    labels = [{"t": COLS[k], "pos": [LO0 + (LO1 - LO0) * (k + .5) / nc, LA1 + .005]} for k in range(nc)]
+    labels += [{"t": str(k + 1), "pos": [LO0 - .007, LA1 - (LA1 - LA0) * (k + .5) / NROWS]} for k in range(NROWS)]
+    page = [[LO0, LA0], [LO1, LA0], [LO1, LA1], [LO0, LA1]]
+    band = [[LO0 - .02, LA0 - .012], [LO1 + .02, LA0 - .012], [LO1 + .02, LA1 + .012], [LO0 - .02, LA1 + .012]]
     return [
-        pdk.Layer("PolygonLayer", [{"poly": [[LO0 - .02, LA0 - .012], [LO1 + .02, LA0 - .012], [LO1 + .02, LA1 + .012],
-                                             [LO0 - .02, LA1 + .012]]}], get_polygon="poly",
+        # Margin band: an opaque ring around the page (the page is its hole), so it never tints the page.
+        pdk.Layer("PolygonLayer", [{"poly": [band, page]}], get_polygon="poly",
                   get_fill_color=[240, 242, 245], stroked=False),
-        pdk.Layer("PolygonLayer", [{"poly": [[LO0, LA0], [LO1, LA0], [LO1, LA1], [LO0, LA1]]}], get_polygon="poly",
-                  get_fill_color=[255, 255, 255], stroked=False),
+        pdk.Layer("PolygonLayer", [{"poly": page}], get_polygon="poly",
+                  get_fill_color=[255, 255, 255, PAGE_ALPHA], stroked=False),
         pdk.Layer("PathLayer", pd.DataFrame({"path": lines}), get_path="path", get_color=[220, 224, 230],
                   width_min_pixels=1),
         pdk.Layer("PathLayer", arr, get_path="path", get_color=[164, 143, 201], width_min_pixels=1),
@@ -219,10 +228,11 @@ def diamond(lat: float, lon: float) -> pdk.Layer:
 
 
 def deck(layers: list, view: pdk.ViewState | None = None, height: int = 400) -> None:
-    view = view or pdk.ViewState(latitude=(LA0 + LA1) / 2, longitude=(LO0 + LO1) / 2, zoom=10.9)
+    view = view or pdk.ViewState(latitude=(LA0 + LA1) / 2, longitude=(LO0 + LO1) / 2, zoom=9.5)
     # Zoom out no further than the whole Velib' network (Paris and the nearby communes).
     view.min_zoom, view.max_zoom = MIN_ZOOM, MAX_ZOOM
-    st.pydeck_chart(pdk.Deck(layers=base_layers() + layers, initial_view_state=view, map_style=None,
+    st.pydeck_chart(pdk.Deck(layers=base_layers() + layers, initial_view_state=view,
+                             map_style=pdk.map_styles.CARTO_LIGHT_NO_LABELS,
                              tooltip={"text": "{name}"}), height=height)
 
 
