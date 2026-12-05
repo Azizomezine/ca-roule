@@ -1,4 +1,4 @@
-"""ClickHouse storage through chDB (the embedded ClickHouse engine).
+"""ClickHouse storage through chDB locally or ClickHouse Connect remotely.
 
 Tables:
 - `stations`: id, name, lat, lon, capacity.
@@ -24,9 +24,11 @@ qudotcom/timestral-vs-rte (MIT), tvr/backtest.py:30-39.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
@@ -157,10 +159,34 @@ class Grid:
 
 
 class Store:
-    def __init__(self, path: str | Path | None = None):
-        """`path=None` gives a throwaway in-memory session (tests, backtest)."""
-        self.session = session.Session(str(path)) if path else session.Session()
-        q = self.session.query
+    def __init__(self, path: str | Path | None = None, *, client=None, init_schema: bool = True):
+        """Use a remote client if supplied, a local path, or a throwaway chDB session."""
+        self.client = client
+        self.session = None if client is not None else (session.Session(str(path)) if path else session.Session())
+        if init_schema:
+            try:
+                self._init_schema()
+            except Exception:
+                self.close()
+                raise
+
+    @classmethod
+    def configured(cls, *, init_schema: bool = True) -> Store:
+        host = os.getenv("CLICKHOUSE_HOST", "").strip()
+        if not host:
+            return cls(C.DB_PATH, init_schema=init_schema)
+        user = os.getenv("CLICKHOUSE_USER", "").strip()
+        password = os.getenv("CLICKHOUSE_PASSWORD", "")
+        if not user or not password:
+            raise ValueError("Set CLICKHOUSE_USER and CLICKHOUSE_PASSWORD to connect to ClickHouse Cloud.")
+        from clickhouse_connect import get_client
+
+        client = get_client(host=host, port=int(os.getenv("CLICKHOUSE_PORT", "8443")), secure=True,
+                            username=user, password=password, autogenerate_session_id=False)
+        return cls(client=client, init_schema=init_schema)
+
+    def _init_schema(self) -> None:
+        q = self.session.query if self.client is None else self.client.command
         q("CREATE DATABASE IF NOT EXISTS vp")
         q(
             "CREATE TABLE IF NOT EXISTS vp.stations (station_id UInt32, name String, lat Float64, lon Float64, "
@@ -208,15 +234,32 @@ class Store:
         )
 
     def close(self) -> None:
-        self.session.close()
+        connection = self.session if self.client is None else self.client
+        connection.close()
 
     def df(self, sql: str) -> pd.DataFrame:
+        if self.client is not None:
+            return self.client.query_df(sql)
         return self.session.query(sql, "DataFrame")
+
+    def _insert_frame(self, table: str, df: pd.DataFrame, local_sql: str, *, dates=()) -> None:
+        if df.empty:
+            return
+        if self.client is None:
+            self.session.query(local_sql)
+            return
+        for source, target, unit in dates:
+            df[source] = pd.to_datetime(df[source], unit=unit, utc=True)
+            if source != target:
+                df = df.rename(columns={source: target})
+        self.client.insert_df(table, df, column_names=list(df.columns))
 
     # --- loading -------------------------------------------------------------
 
     def load(self, snapshots: Path = C.SNAPSHOTS, stations_csv: Path = C.STATIONS_CSV) -> dict:
-        """Idempotent: rebuilds both tables from the files. Returns row counts."""
+        """Load station history from local files, then import the committed replay."""
+        if self.client is not None:
+            return self._load_remote(snapshots, stations_csv)
         q = self.session.query
         q("TRUNCATE TABLE vp.stations")
         q("TRUNCATE TABLE vp.status_15m")
@@ -237,6 +280,33 @@ class Store:
         )
         n = self.df("SELECT (SELECT count() FROM vp.stations) AS s, (SELECT count() FROM vp.status_15m) AS r")
         return {"stations": int(n.s[0]), "slots": int(n.r[0]), **self.import_results()}
+
+    def _load_remote(self, snapshots: Path, stations_csv: Path) -> dict:
+        # Keep the existing local SQL resampling. Server-side file() cannot see the caller's files.
+        existing = self.df("SELECT (SELECT count() FROM vp.stations) AS stations, "
+                           "(SELECT count() FROM vp.status_15m) AS slots").iloc[0]
+        if existing.stations or existing.slots:
+            raise RuntimeError("Cloud history tables already contain data. Use the existing history or an empty "
+                               "service for an initial load. Import saved forecasts separately if needed.")
+        with TemporaryDirectory(prefix="videplein-upload-") as directory:
+            staging = Store(Path(directory) / "staging")
+            try:
+                counts = staging.load(snapshots, stations_csv)
+                stations = staging.stations()
+                if not stations.empty:
+                    self.client.insert_df("vp.stations", stations, column_names=list(stations.columns))
+                for day in staging.df("SELECT DISTINCT toDate(ts, 'UTC') AS day FROM vp.status_15m ORDER BY day").day:
+                    start = pd.Timestamp(day, tz="UTC")
+                    end = start + pd.Timedelta(days=1)
+                    frame = staging.df(
+                        "SELECT station_id, ts, bikes, docks FROM vp.status_15m "
+                        f"WHERE ts >= {_sql_ts(start)} AND ts < {_sql_ts(end)}"
+                    )
+                    frame["ts"] = pd.to_datetime(frame.ts, utc=True)
+                    self.client.insert_df("vp.status_15m", frame, column_names=list(frame.columns))
+            finally:
+                staging.close()
+        return {"stations": counts["stations"], "slots": counts["slots"], **self.import_results()}
 
     def import_results(self, results: Path = C.RESULTS) -> dict:
         """Load committed backtest results into vp.risk_60 / vp.forecast_steps if they are not
@@ -298,9 +368,9 @@ class Store:
             "model": str(summary.get("model", "")), "model_revision": str(summary.get("model_revision", "")),
             "protocol_sha256": str(summary.get("protocol_sha256", "")),
             "summary": json.dumps(summary, sort_keys=True, default=str)}])
-        self.session.query(
+        self._insert_frame("vp.runs", df,
             "INSERT INTO vp.runs SELECT run_id, kind, toDateTime(created_at, 'UTC'), model, model_revision, "
-            "protocol_sha256, summary FROM Python(df)")
+            "protocol_sha256, summary FROM Python(df)", dates=(("created_at", "created_at", "s"),))
 
     def write_risk(self, run_id: str, split: str, rows: pd.DataFrame, model: str = C.MODEL_ID) -> int:
         """Append risk-table rows (the columns of replay.parquet) for one run. Returns rows written."""
@@ -314,10 +384,10 @@ class Store:
             "eligible": rows.eligible.to_numpy(dtype=bool),
         })
         cols = ", ".join(_RISK_FLOATS)
-        self.session.query(
+        self._insert_frame("vp.risk_60", df,
             f"INSERT INTO vp.risk_60 (run_id, model, split, origin, station_id, name, {cols}, went_empty_60, eligible) "
             f"SELECT run_id, model, split, toDateTime(intDiv(origin_ms, 1000), 'UTC'), station_id, name, {cols}, "
-            "went_empty_60, eligible FROM Python(df)")
+            "went_empty_60, eligible FROM Python(df)", dates=(("origin_ms", "origin", "ms"),))
         return len(df)
 
     def write_steps(self, run_id: str, steps: pd.DataFrame, model: str = C.MODEL_ID) -> int:
@@ -330,9 +400,10 @@ class Store:
             "target_ms": _epoch_ms(steps.target_ts).to_numpy(),
             **{c: steps[c].to_numpy(dtype=float) for c in ("q10", "q50", "q90", "actual")},
         })
-        self.session.query(
+        self._insert_frame("vp.forecast_steps", df,
             "INSERT INTO vp.forecast_steps SELECT run_id, model, toDateTime(intDiv(origin_ms, 1000), 'UTC'), "
-            "station_id, step, toDateTime(intDiv(target_ms, 1000), 'UTC'), q10, q50, q90, actual FROM Python(df)")
+            "station_id, step, toDateTime(intDiv(target_ms, 1000), 'UTC'), q10, q50, q90, actual FROM Python(df)",
+            dates=(("origin_ms", "origin", "ms"), ("target_ms", "target_ts", "ms")))
         return len(df)
 
     # --- dashboard readers ---------------------------------------------------
@@ -416,7 +487,7 @@ class Store:
             [{"id": action_id, "event": event, "ts": datetime.now(timezone.utc), "actor": actor,
               "payload": json.dumps(payload, sort_keys=True, default=str)}]
         )
-        self.session.query("INSERT INTO vp.action_log SELECT * FROM Python(df)")
+        self._insert_frame("vp.action_log", df, "INSERT INTO vp.action_log SELECT * FROM Python(df)")
 
     def events(self, action_id: str | None = None) -> pd.DataFrame:
         df = self.df("SELECT id, event, ts, actor, payload FROM vp.action_log ORDER BY ts")

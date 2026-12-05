@@ -355,7 +355,7 @@ def run(arms: tuple[str, ...] = ARMS, allow_untraced: bool = False, langfuse: bo
         limit: int | None = None, log=print) -> dict:
     from . import tracing
 
-    store = Store(C.DB_PATH)
+    store = Store.configured()
     try:
         if store.df("SELECT count() AS n FROM vp.status_15m").n[0] == 0:
             store.load()

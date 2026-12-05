@@ -20,6 +20,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("fetch", help="download the Velib' dataset from Hugging Face into data/velib (~95 MB)")
     sub.add_parser("load", help="build the ClickHouse tables from data/velib")
+    sub.add_parser("check-clickhouse", help="test the configured SQL connection without creating tables")
     p = sub.add_parser("propose", help="run the agent once; writes a proposal, executes nothing")
     p.add_argument("--at", default="2026-12-04 08:00", help="forecast origin, Paris time")
     p.add_argument("--allow-untraced", action="store_true", help="run even if Langfuse is not configured")
@@ -70,7 +71,15 @@ def main() -> int:
             return 2
         return 0
 
-    store = Store(C.DB_PATH)
+    if args.cmd == "check-clickhouse":
+        store = Store.configured(init_schema=False)
+        try:
+            print(store.df("SELECT version() AS version").to_string(index=False))
+        finally:
+            store.close()
+        return 0
+
+    store = Store.configured()
     try:
         if args.cmd == "load":
             print(store.load())

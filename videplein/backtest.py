@@ -201,7 +201,7 @@ def added_after_protocol(per: list[dict]) -> dict:
 
 
 def run(log=print) -> dict:
-    store = Store(C.DB_PATH)
+    store = Store.configured()
     if store.df("SELECT count() AS n FROM vp.status_15m").n[0] == 0:
         store.load()
     grid, stations = store.matrix(), store.stations()

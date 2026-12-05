@@ -76,7 +76,7 @@ header[data-testid="stHeader"] { display:none; }
 
 @st.cache_resource
 def store() -> Store:
-    s = Store(C.DB_PATH)
+    s = Store.configured()
     if s.df("SELECT count() AS n FROM vp.risk_60 WHERE run_id = '" + FROZEN + "'").n[0] == 0:
         s.import_results()
     return s
