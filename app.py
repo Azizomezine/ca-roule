@@ -33,8 +33,11 @@ VIDE, PLEIN, ACTION, INK = "#d6393a", "#1f6fd1", "#1b3a6b", "#15171c"
 # cut into 10 columns (A to J) and 8 rows (1 to 8): squares of about 2.8 x 3.1 km.
 LO0, LO1, LA0, LA1 = 2.158, 2.545, 48.737, 48.964
 COLS, NROWS = "ABCDEFGHIJ", 8
-PAGE_ALPHA = 180  # the atlas page lets the basemap streets show through, the data stays darkest
+PAGE_ALPHA = 130  # the atlas page lets the basemap streets show through, the data stays darkest
 MIN_ZOOM, MAX_ZOOM = 9.3, 16  # deck.gl zoom (512 px tiles): 9.5 fits the whole atlas frame in a 600 x 400 map
+PARIS_LAT, PARIS_LON, PARIS_ZOOM = 48.8566, 2.3433, 10.4  # opening view: Paris intra-muros
+# The camera cannot leave the atlas frame and its margin band (deck.gl MapState maxBounds).
+MAX_BOUNDS = [[LO0 - .02, LA0 - .012], [LO1 + .02, LA1 + .012]]
 STEPS = {0: "Forecast", 2: "+30 min", 4: "+60 min, result", 8: "+2 h"}
 TABS = ["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"]
 
@@ -228,9 +231,9 @@ def diamond(lat: float, lon: float) -> pdk.Layer:
 
 
 def deck(layers: list, view: pdk.ViewState | None = None, height: int = 400) -> None:
-    view = view or pdk.ViewState(latitude=(LA0 + LA1) / 2, longitude=(LO0 + LO1) / 2, zoom=9.5)
-    # Zoom out no further than the whole Velib' network (Paris and the nearby communes).
-    view.min_zoom, view.max_zoom = MIN_ZOOM, MAX_ZOOM
+    view = view or pdk.ViewState(latitude=PARIS_LAT, longitude=PARIS_LON, zoom=PARIS_ZOOM)
+    # Zoom out no further than the whole Velib' network, and never pan out of the Paris region.
+    view.min_zoom, view.max_zoom, view.max_bounds = MIN_ZOOM, MAX_ZOOM, MAX_BOUNDS
     st.pydeck_chart(pdk.Deck(layers=base_layers() + layers, initial_view_state=view,
                              map_style=pdk.map_styles.CARTO_LIGHT_NO_LABELS,
                              tooltip={"text": "{name}"}), height=height)
