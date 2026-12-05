@@ -52,7 +52,7 @@ DONOR_KEEP = 4  # a donor keeps at least this many bikes after the move
 
 MODEL_ID = os.environ.get("TIMESTRAL_MODEL", "mistralai/Timestral-123M")
 MODEL_REVISION = os.environ.get("TIMESTRAL_REVISION", "5a147287addda85f6acd8da3fb8858fe9af7e8f7")
-LLM_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-large-4")
+LLM_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-large-4-0")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1")  # test stand-in only, see agent.openai_llm
 
 # Large 4 thinks before it answers; the API default is "high" (docs.mistral.ai, Reasoning page,

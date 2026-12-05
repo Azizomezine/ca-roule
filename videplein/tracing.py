@@ -55,7 +55,9 @@ class Tracer:
     def score(self, trace_id: str | None, name: str, value: float | str, comment: str | None = None) -> None:
         """Attach an outcome to a finished trace: the human decision, or the simulated result."""
         if self.client and trace_id:
-            self.client.create_score(trace_id=trace_id, name=name, value=value, comment=comment)
+            data_type = "CATEGORICAL" if isinstance(value, str) else "NUMERIC"
+            self.client.create_score(trace_id=trace_id, name=name, value=value,
+                                     data_type=data_type, comment=comment)
 
     def flush(self) -> None:
         if self.client:
