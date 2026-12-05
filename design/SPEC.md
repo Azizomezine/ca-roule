@@ -1,5 +1,36 @@
 # Vide/Plein dashboard: build spec for `app.py` (round 4)
 
+## Navigation (canonical, round 5): one snippet, used everywhere
+
+```python
+replay_t, plan_t, eval_t, live_t, log_t = st.tabs(["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"], default="Replay last week", on_change="rerun", key="tab")
+
+def review_plan(origin):            # on_click of "Review the plan for this moment" (Replay)
+    st.session_state["origin"] = origin
+    st.session_state["tab"] = "Plan and approve"
+
+def compare(origin):                # on_click of "Compare with greedy across 28 moments" (receipt)
+    st.session_state["origin"] = origin
+    st.session_state["eval_from"] = "plan"
+    st.session_state["tab"] = "Evaluation"
+```
+
+Programmatic tab switching works in the installed Streamlit 1.68.0: with `key="tab"` and
+`on_change="rerun"`, setting `st.session_state["tab"]` in a button's `on_click` callback opens
+that tab on the rerun. Checked on 2026-12-05 with `streamlit.testing.v1.AppTest` (a two-tab app:
+after the click, `session_state["tab"] == "Plan and approve"` and only the Plan body ran). The
+state must be set in the callback, before `st.tabs` runs, never after it.
+
+Session-state keys: `tab` (the tabs widget), `origin` (selected moment, shared by Replay, Plan and
+Evaluation), `step` (replay reveal step), `sel` (selected station, table and map), `plan`
+(dict origin -> latest proposal `res`), `decide:{proposal_id}` (name, phrase, reason inputs),
+`eval_from` ("plan" when Evaluation was opened from a receipt). Wrap each tab body in `if <tab>.open:`.
+
+## D5 and D6 (lead, round 5): tracing and trace links
+
+- **D5.** The untraced guard stays. `propose` is never called with `allow_untraced`. When Langfuse is not configured (`tracer.enabled` false) the Plan tab disables **Ask** and says "Langfuse is off: planning is disabled so every plan has a trace." Replay and Evaluation still work. Screen: `plan-langfuse-off.png`.
+- **D6.** The trace link shown for a proposal is only `proposal["trace_url"]` for that id. In the wireframe, example runs keep the label "example of a fresh run (recorded 05 Dec 04:50)" through approval, rejection, the receipt and every log row. A recorded trace is linked by the first example only; a second example of the same recorded case says "trace link appears after a real run", so no two proposals share a trace.
+
 ## D4 (lead, round 4): the Plan tab always makes a fresh agent run
 
 ```python
@@ -12,7 +43,7 @@ res = agent.propose(store, tracer, origin, snap=snap)   # never executes; one ne
 2. The greedy fallback is its own proposal: own id, author "greedy rule", no model, no trace, logged as `proposed` when it is proposed. Its label says why it appeared, e.g. "gpt-4.1 plan {id} rejected twice; showing the greedy rule's plan"; "No model key" only when there is no key.
 3. Approve, Reject, receipt, what-if (`simulate.replay` on the exact approved moves) and log rows key on that id. Decision inputs live in `st.session_state[f"decide:{id}"]`, so switching moment or proposal starts with empty inputs and Reject disabled.
 4. Recorded gpt-4.1 cases (`results/agent_eval.parquet`) are **read-only**: they appear only in the Evaluation per-moment inspector (moves, rationale, attempts, validator reasons, trace link), never with Approve or Reject, and never in the action log.
-5. Model and trace labels come from the proposal (`res["llm_model"]`, `res["traced"]`), not from the current model setting. An untraced run says "Not traced" everywhere.
+5. Model and trace labels come from the proposal (`res["llm_model"]`, `res["trace_url"]`), not from the current model setting. Untraced runs cannot happen (D5).
 6. In the wireframe, a fresh run's content is the recorded answer for that moment, tagged "example of a fresh run (recorded 05 Dec 04:50)". The cream review strip only switches views; it never writes a proposal, decision or log row (screen check 5).
 
 
@@ -43,7 +74,7 @@ drives the page and asserts behaviour. See "Data check" and "Screen checks" at t
 | | Decision |
 |---|---|
 | D1 Agent verdict | Evaluation shows a plain verdict box beside the forecast pass line, both inside the first viewport at 1280x800 and 1440x900 (asserted by `check_screens.sh`): "Against greedy, gpt-4.1 (stand-in) was worse on no-bike minutes, +47.1 station-minutes per moment (95% CI 12.9 to 85.7), and better on no-free-dock minutes, -20.9 (95% CI -35.4 to -8.0). 4 of 28 plans stayed invalid after one retry and counted as no moves." Every paired effect in the agent chart prints its CI endpoints next to the mean. |
-| D2 Landing and demo path | Default tab is Replay at Mon 30 Nov 07:00; Live stays a tab. `st.tabs(labels, default="Replay last week", on_change="rerun", key="tab")`, Streamlit >= 1.68 (1.68.0 installed; `default` and lazy `.open` both need it). Path: Replay reveal, button **Review the plan for this moment** opens Plan for the same moment; on the receipt, **Compare with greedy across 28 moments** opens Evaluation with that moment in the inspector. A moment with no recorded LLM case shows "No recorded LLM plan for this moment" and the greedy plan, labelled; all 28 have one today. |
+| D2 Landing and demo path | Default tab is Replay at Mon 30 Nov 07:00; Live stays a tab. Navigation is the canonical snippet above, Streamlit >= 1.68 (1.68.0 installed; `default` and lazy `.open` both need it). Path: Replay reveal, button **Review the plan for this moment** opens Plan for the same moment; on the receipt, **Compare with greedy across 28 moments** opens Evaluation with that moment in the inspector. A moment with no recorded LLM case shows "No recorded LLM plan for this moment" and the greedy plan, labelled; all 28 have one today. |
 | D3 Approval contract | Approve and Reject are separate actions. Approve is enabled only when the typed text equals `approval.confirmation_phrase(id)` for the proposal on screen. Reject always records `rejected` with the typed reason and never parses it as a phrase. Every receipt, what-if and log row is bound to that one immutable proposal id. |
 
 ### Required code changes (outside design/, for the builder)
@@ -59,7 +90,7 @@ drives the page and asserts behaviour. See "Data check" and "Screen checks" at t
 
 | Piece | Wireframe | Streamlit |
 |---|---|---|
-| Tabs | five tabs | `live_t, replay_t, plan_t, eval_t, log_t = st.tabs(["Live now", "Replay last week", "Plan and approve", "Evaluation", "Action log"], on_change="rerun", key="tab")`; wrap each body in `if <tab>.open:` |
+| Tabs | five tabs | `replay_t, plan_t, eval_t, live_t, log_t = st.tabs(["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"], default="Replay last week", on_change="rerun", key="tab")` (the canonical snippet, see Navigation); wrap each body in `if <tab>.open:` |
 | Chips | `Timestral-123M`, `ClickHouse`, model chip, Langfuse chip | one `st.markdown` row of `<span class="chip">` (custom CSS). Model chip from `agent.default_llm()[1]`: `mistral...` plain "Mistral Large 4"; `openai:gpt-4.1` amber "OpenAI gpt-4.1, stand-in for Mistral"; `stub-greedy` amber "No model key: greedy rule". Langfuse chip from `tracing.from_env().enabled` (amber "Langfuse off" when false) |
 | Headline | one sentence per screen, about 27 px, bold | `st.markdown` with a `.lead` class |
 | Provenance | amber-ruled box beside the headline | `st.columns([3, 2])`, right column `st.markdown` |
@@ -162,13 +193,13 @@ hit = flagged.went_empty_60                           # the score; first_zero on
 | Flag table | 30 rows, square, name, bikes at origin, 60-min forecast `q10` to `q90` (step 4 of the band), outcome "empty by 07:15" / "did not" / "watching" |
 | Band chart | selected station: start at `bikes_now`, q10 to q90 band, dashed q50, real bikes up to the current step, red "no bikes" line, blue capacity line, dotted "score fixed" at +60 min. Plotly `go.Scatter(fill="tonexty")` |
 
-The four manual reveal steps are required; animated Play (`@st.fragment(run_every=0.8)` while `st.session_state.playing`, stop at step 8) is optional. The selected station lives in `st.session_state["sel"]`, shared by the table and the map (`on_select="rerun"` on both).
+Keep the forecast-moment selector and the reveal buttons visible while reading: put them in the first row of the tab, and the 30-row flag table in `st.container(height=320)` so the page itself barely scrolls (no custom sticky CSS in Streamlit; the wireframe's sticky bar only shows the intent). Sub line before the reveal: "Forecast scores were fixed at 07:00. The replay ranks the backtest's scored cohort, which keeps stations with bikes at 07:00 and at least one reading in the next hour." The four manual reveal steps are required; animated Play (`@st.fragment(run_every=0.8)` while `st.session_state.playing`, stop at step 8) is optional. The selected station lives in `st.session_state["sel"]`, shared by the table and the map (`on_select="rerun"` on both).
 
 ## (c) Plan and approve
 
 Screens: `plan-empty`, `plan-loading`, `plan-no-moves`, `plan-timeout`, `plan-http-error`,
 `plan-tracing-error`, `plan-proposed`, `plan-retried`, `plan-rejected-twice`, `plan-greedy-fallback`,
-`plan-human-rejected`, `plan-approved`, `plan-no-key`, `plan-openai-untraced`, `plan-mistral-preview`
+`plan-human-rejected`, `plan-approved`, `plan-no-key`, `plan-langfuse-off`, `plan-retry-timeout`, `plan-mistral-preview`
 (all `.png`). Every state follows D4.
 
 As examples of fresh runs the wireframe reuses the recorded gpt-4.1 answers from `results/agent_eval.parquet` (A2):
@@ -189,18 +220,20 @@ Fixtures (No legal moves, Provider error, Mistral preview) have no Approve contr
 ```python
 rt = store.risk_at(origin, run_id=BT_RUN_ID)
 snap = agent.Snapshot.from_risk(origin, rt)
-if not snap.candidates: show_no_moves()                 # before any provider call
+if not tracer.enabled: show_planning_off()                # D5: Ask disabled, no propose() call
+elif not snap.candidates: show_no_moves()               # before any provider call
 else:
-    try: res = agent.propose(store, tracer, origin, snap=snap, allow_untraced=not tracer.enabled)
-    except httpx.TimeoutException: show_failure("timeout")
-    except httpx.HTTPError as e: show_failure("http", e)
-    except tracing.UntracedRunError as e: show_failure("tracing", e)
+    try: res = agent.propose(store, tracer, origin, snap=snap)
+    except httpx.TimeoutException as e: show_failure("timeout", e)   # attempt 1 or the retry: show the stage
+    except httpx.HTTPStatusError as e: show_failure("http", e)       # there was a response: show e.response.status_code
+    except httpx.HTTPError as e: show_failure("network", e)          # no response: no status
+    except Exception as e: show_failure("tracing", e)                # Langfuse error after tracing was configured
 # proposed: res["id"], status, moves, bikes_total, rationale, confidence, llm_model, attempts,
 #           rejected_reasons (list), trucks, truck_assumptions, trace_id, trace_url, traced
 # invalid:  res["id"], status, reason, reasons (list), attempts, llm_model, trace_id, trace_url
 ```
 
-`allow_untraced=True` only when Langfuse is off, and then the plan is labelled "Not traced".
+Failure copy names the stage. A failure on the retry call keeps attempt 1 and its validator reason visible, then "Attempt 2: no answer (timeout after 120 s)" or "Attempt 2: HTTP {status}". An HTTP status appears only when there was a response. "The model was not called" appears only when the failure came before any call (planning off, no legal moves, trace refused). To know the stage, `propose` must record the attempt number on the exception or in its trace; if it cannot, the app says "during the model call" without an attempt number.
 Langfuse trace links open only for someone signed in to the project, so every link reads
 "Langfuse trace (sign-in needed)"; the presenter signs in before the demo.
 
@@ -211,7 +244,7 @@ Layout, top to bottom in the right column (decision is above the fold at 1280x80
 3. **Trucks, then the model's words**, above the decision: one line per truck, "Truck 1: 10 bikes, starts 07:19 at its first donor, last drop 08:37, every drop before its deadline" (start = `leave_by_min`, last drop = max of `leave_by_min + eta_min` over its drops). When `late_min > 0` the line is red with a warning icon: "Truck 1: 15 bikes, ..., **25 min late** for a deadline" (Friday's greedy fallback). Then "The clock starts at the first donor; the depot leg is not modelled." Then the rationale in quotes, clamped to 3 lines (full text on hover).
 4. **Decision**, directly under it: `st.text_input("Your name")`, `st.text_input(f"Type exactly: approve {id}")`, `st.button("Approve dry run", disabled=typed.strip() != approval.confirmation_phrase(id) or not name.strip())`, matching `approval.decide`, which compares `typed.strip()` exactly: spaces at the ends are ignored, case is not (the hint under the buttons says so); second row `st.text_input("Or reject, with a reason")` + `st.button("Reject", disabled=not (name and reason))`. Approve: `approval.decide(store, id, name, typed)` then `approval.execute(store, id)`. Reject: `approval.reject(store, id, name, reason)` (required code change, see D3); never `decide`, which would approve a reason that happens to equal the phrase. Plain page flow, no sticky footer.
 5. **Receipts**: approved: green "Plan **{id}** approved by **{name}** at {time}. Dry run: {n} moves, {bikes} bikes written to vp.action_log. No truck received anything." Rejected: red "Plan **{id}** rejected by **{name}** at {time}: "{reason}". Logged as rejected; no dry run, nothing sent. A new request gets a new proposal id." Both end with **Compare with greedy across 28 moments** (D2).
-6. **What-if** (approved only), inside the plan card right under the receipt so the big number, the network line and the timing assumption are all above y=800 at 1280x800 (screen check). Titled "What would plan {id} have changed?": big "450 to 15" no-bike station-minutes at the **N stations this plan touches**, N = `len({from_id} | {to_id})` from the moves (12 on Mon 07:00 = 6 receivers + 6 donors; 11 on 28 Nov 12:00 and 30 Nov 12:00, where one donor serves two moves). "The 15 includes 15 min at donors the plan emptied." Whole network, three numbers side by side: "9,045 no action · 8,610 this plan · 8,520 greedy plan" (Monday; the comparator is honest that greedy did better), and no free dock "3,015 · 3,015 · {greedy}". Beside the numbers, two assumptions: **Delivery timing** (the simulation adds every move from the slot after the origin, `arrive_after=1`, while the trucks would arrive 07:14 to 08:37, so it is a best case) and **Riders unchanged** (A2's `replay_caveat`). The headline becomes "Dry run logged by {name}. Simulated minutes with no bikes: 450 to 15 at the 12 stations touched."
+6. **What-if** (approved only), inside the plan card right under the receipt so the big number, the network line and the timing assumption are all above y=800 at 1280x800 (screen check). Titled "What would plan {id} have changed?": big "450 to 15" no-bike station-minutes at the **N stations this plan touches**, N = `len({from_id} | {to_id})` from the moves (12 on Mon 07:00 = 6 receivers + 6 donors; 11 on 28 Nov 12:00 and 30 Nov 12:00, where one donor serves two moves). "The 15 includes 15 min at donors the plan emptied." Whole network, two numbers only: "9,045 no action · 8,610 this plan", and no free dock "3,015 · 3,015", then "Other plans for this moment: Evaluation". The three-way comparison (no action, greedy, gpt-4.1) lives in the Evaluation moment summary, so a greedy receipt never quotes an invalid gpt-4.1 case as a plan. Beside the numbers, two assumptions: **Delivery timing** (the simulation adds every move from the slot after the origin, `arrive_after=1`, while the trucks would arrive 07:14 to 08:37, so it is a best case) and **Riders unchanged** (A2's `replay_caveat`). The headline becomes "Dry run logged by {name}. Simulated minutes with no bikes: 450 to 15 at the 12 stations touched."
 7. **Truck routes**: one table per truck from `res["trucks"]`: header "leave by {leave_by HH:MM} · {bikes} bikes · {road_km} km · on time / {late_min} min late"; rows = drop stops in order: #, from (donor) with square, to with square, bikes, **arrive** = `leave_by_min + eta_min` after the origin, **due** = `deadline_min` after the origin; when `deadline_min >= 120` (horizon fallback, e.g. Clichy - Douai on Mon 07:00) show "not within 2 h": not forecast to run out within the 2 h horizon. Footer from `res["truck_assumptions"]`: 15 km/h, roads 1.3 x straight line, 5 min a stop.
 
 Map: zoom to the move endpoints plus about 1.5 km; donor small ring, line, receiver numbered disc (truck 1 filled, truck 2 outlined) from `agent.moves_frame(res["moves"], risk_df)`.
@@ -223,16 +256,17 @@ States:
 | No plan | nothing proposed for this origin | one sentence, "Ask gpt-4.1 stand-in" button |
 | Asking | during `propose` | `st.status` with the trace steps. **No Cancel**: Streamlit cannot discard an in-flight `httpx.post` (timeout 120 s in `agent.py`), so the copy says so |
 | No legal moves | `len(snap.candidates) == 0` | info callout, model not called, nothing logged; the header and body both say 0 legal moves. FIXTURE: none of the 28 moments had zero candidates (fewest 33) |
-| Timeout | `httpx.TimeoutException` | "OpenAI did not answer within 120 s", Try again (new run), "Show the greedy plan for {time}" (a greedy proposal labelled "OpenAI timed out; showing the greedy rule's plan"). FIXTURE |
-| HTTP error | other `httpx.HTTPError` | "OpenAI answered HTTP 429 (rate limited)", same buttons. FIXTURE |
-| Tracing error | `UntracedRunError` or Langfuse client error | "Langfuse did not accept the trace ... Not a model failure", same buttons. FIXTURE. None of the three shows a trace link unless the failed run opened one |
+| Timeout | `httpx.TimeoutException` on attempt 1 | "Attempt 1: no answer from OpenAI within 120 s (no HTTP status)", Try again (new run), "Show the greedy plan for {time}" (a greedy proposal labelled "OpenAI timed out; showing the greedy rule's plan"). FIXTURE |
+| Retry timeout | timeout on attempt 2, after the validator rejected attempt 1 | attempt 1 row with its reason, then "Attempt 2: no answer (timeout after 120 s)". FIXTURE (`plan-retry-timeout.png`) |
+| HTTP error | `httpx.HTTPStatusError` | "Attempt 1: OpenAI responded HTTP 429 (rate limited)", same buttons. FIXTURE |
+| Trace refused | Langfuse error after tracing was configured (unconfigured tracing is D5) | "Langfuse is configured but refused this run's trace ... the model was not called. Not a model failure", same buttons. FIXTURE. None of the three shows a trace link unless the failed run opened one |
 | Proposed | `status == "proposed"`, attempts 1 | as above |
 | Retried | `status == "proposed"`, `attempts == 2` | the rejected attempt row stays visible above the passing one |
 | Rejected twice | `status == "invalid"` | both reasons as attempt rows, red "Rejected twice; counted as no moves", Ask again, "Show the greedy plan for {time}", which stays on the same moment |
 | Human rejected | `store.status(id) == "rejected"` | red receipt with name and reason |
 | Approved | `executed_dry_run` logged | green receipt + what-if |
 | No key | `default_llm()` returns `stub-greedy` | "Code only" attempt row, amber "greedy, no model" chip; never a model name |
-| Untraced | `tracer.enabled` false | "Not traced: Langfuse is off" where the link would be |
+| Planning off (D5) | `tracer.enabled` false | Ask disabled; "Langfuse is off: planning is disabled so every plan has a trace."; button to Evaluation |
 | Mistral key set | `llm_model` starts with `mistral` | label "Mistral Large 4". In the wireframe this state is a **non-actionable layout preview**: stamp "preview", header "label: Mistral Large 4 · answer: OpenAI gpt-4.1", no Approve or Reject, no trace link, callout "No decision here", because no Mistral run exists |
 
 ## (d) Evaluation
@@ -309,12 +343,12 @@ all passed on 2026-12-05 at 07:31:
 ## Screen checks
 
 `bash design/check_screens.sh` drives `wireframe.html` with agent-browser and exits 1 on any
-failure (15 assertions, all passed on 2026-12-05 at 07:50). Displayed numbers are compared with
+failure (19 assertions, all passed on 2026-12-05 at 08:05). Displayed numbers are compared with
 `design/display_refs.py`, which recomputes them from `results/` and never reads `data.js`:
 446 of 840, 446 · 53%, 336 · 40%, 205 · 24%, 58 · 7%, error ratio 0.783 (CI 0.727 to 0.846),
 gap CI 8.0 to 18.2, +47.1 (95% CI 12.9 to 85.7), -20.9 (95% CI -35.4 to -8.0), the chart labels
 with their CI ends, 4 of 28 invalid, 22 of 30, 61 in the scored cohort, 450 to 15, and
-9,045 / 8,610 / 8,520. The app build should repeat them against Streamlit.
+9,045 no action · 8,610 this plan (receipt) and 9,045 / 8,520 / 8,610 (Evaluation summary). The app build should repeat them against Streamlit.
 
 1. Default tab is Replay at Mon 30 Nov 07:00.
 2. Replay text matches results (22 of 30, 61).
@@ -326,7 +360,11 @@ with their CI ends, 4 of 28 invalid, 22 of 30, 61 in the scored cohort, 450 to 1
 8. Ask again makes a new id; a typed reason does not carry to another proposal or moment.
 9. Friday fallback: greedy is its own proposal, says gpt-4.1 was rejected twice (not "No model key"), stays on Friday, and shows "25 min late".
 10. No legal moves says 0 once; Timeout, HTTP error and Tracing error have no Approve and no trace link; the Mistral preview has no Approve.
-11. An untraced run says "Not traced" and has no trace link.
+11. D5: with Langfuse off, Ask is disabled with the planning-off message and no Approve exists.
+16. D6: a second example of the same recorded case shows no trace link ("trace link appears after a real run"); the example label stays on the receipt and on all 3 log rows.
+17. Friday greedy receipt: only "no action · this plan", never a gpt-4.1 or greedy comparator.
+18. Retry timeout: attempt 1 with its reason, then "no answer (timeout after 120 s)", and never "not called".
+19. The replay control bar stays on screen after scrolling 700 px.
 12. Approved receipt: 450 to 15, the network line and the timing assumption end above y=800 at 1280x800.
 13. Evaluation opened from a receipt: the moment summary (Friday) and the verdict end above y=800.
 14. The same at 1440x900.

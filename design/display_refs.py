@@ -52,7 +52,8 @@ def refs() -> dict[str, list[str]]:
     a = {r.arm: r for r in ae[ae.origin == MON].itertuples()}
     llm = a["llm"]
     plan = [f"{int(llm.touched_zero_bike_min_without):,} to {int(llm.touched_zero_bike_min_with):,}",
-            f"{int(a['none'].zero_bike_min):,} no action · {int(llm.zero_bike_min):,} this plan · {int(a['greedy'].zero_bike_min):,} greedy plan"]
+            f"{int(a['none'].zero_bike_min):,} no action · {int(llm.zero_bike_min):,} this plan"]
+    ev.append(f"{int(a['none'].zero_bike_min):,} no action · {int(a['greedy'].zero_bike_min):,} greedy · {int(llm.zero_bike_min):,} gpt-4.1")
     return {"eval": ev, "replay": rep, "plan": plan}
 
 

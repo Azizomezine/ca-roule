@@ -160,7 +160,7 @@ a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; dis
   background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 3px; padding: 0 5px; vertical-align: 2px; }
 
 /* replay */
-.rtop { display: flex; align-items: stretch; flex-wrap: wrap; }
+.rtop { display: flex; align-items: stretch; flex-wrap: wrap; position: sticky; top: 57px; z-index: 15; box-shadow: 0 2px 6px rgba(20,24,33,.08); }
 .picker { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-right: 1px solid var(--rule-2); }
 .picker select { height: 36px; border: 1px solid #b9bfca; border-radius: 6px; padding: 0 8px; background: #fff; font-weight: 600; }
 .reveal { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
@@ -248,10 +248,10 @@ table.tight td { padding-top: 4px; padding-bottom: 4px; }
     Vide/Plein
   </div>
   <nav class="tabs" role="tablist" aria-label="Screens">
-    <button class="tab" role="tab" id="t-live" aria-controls="live" aria-selected="true">Live now</button>
     <button class="tab" role="tab" id="t-replay" aria-controls="replay" aria-selected="false" tabindex="-1">Replay last week</button>
     <button class="tab" role="tab" id="t-plan" aria-controls="plan" aria-selected="false" tabindex="-1">Plan and approve</button>
     <button class="tab" role="tab" id="t-eval" aria-controls="eval" aria-selected="false" tabindex="-1">Evaluation</button>
+    <button class="tab" role="tab" id="t-live" aria-controls="live" aria-selected="true">Live now</button>
     <button class="tab" role="tab" id="t-log" aria-controls="log" aria-selected="false" tabindex="-1">Action log</button>
   </nav>
   <div class="chips" id="chips"></div>
