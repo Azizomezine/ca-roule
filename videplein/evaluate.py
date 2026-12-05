@@ -1,6 +1,6 @@
 """Three-arm paired evaluation on the held-out week: no moves, greedy, LLM agent.
 
-    uv run python -m videplein evaluate        # 28 origins, at most 2 LLM calls each
+    uv run python -m videplein evaluate        # 28 origins, at most C.LLM_CALLS_PER_ORIGIN (5) LLM calls each
 
 For each of the 28 held-out origins in results/replay.parquet, the three arms plan from
 the same saved forecast (agent.Snapshot.from_risk) and are replayed on the same recorded
@@ -98,7 +98,9 @@ def plan_arm(arm: str, snap: agent.Snapshot, llm: CountingLLM | None, llm_name: 
                             allow_untraced=allow_untraced, context={"eval": "three-arm", "arm": "llm"},
                             **role_fns)
     except Exception as err:  # an API failure is a reported case outcome, not a crash of the whole eval
-        return {"moves": [], "status": "error", "reason": f"{type(err).__name__}: {err}"[:300],
+        stage = getattr(err, "stage", None)  # set by agent.propose on the call that failed
+        reason = (f"{stage}: " if stage else "") + f"{type(err).__name__}: {err}"
+        return {"moves": [], "status": "error", "reason": reason[:300],
                 "attempts": llm.calls - before, "llm_calls": llm.calls - before}
     out = {"status": res["status"], "attempts": res["attempts"], "llm_calls": llm.calls - before,
            "trace_id": res.get("trace_id"), "trace_url": res.get("trace_url"), "action_id": res["id"],
@@ -149,13 +151,14 @@ def run_cases(grid: Grid, stations: pd.DataFrame, frames: dict[pd.Timestamp, pd.
             log(f"[{i + 1:2d}/{len(frames)}] {origin:%a %d %H:%M}  " + "  ".join(
                 f"{a}: {got[a]['zero_bike_min']} zero-bike min, {got[a]['moves']} moves"
                 + (f" ({got[a]['status']}, {got[a]['attempts']} call(s))" if a == "llm" else "")
+                + (f" [{(got[a]['reason'] or '')[:160]}]" if a == "llm" and got[a]["status"] == "error" else "")
                 for a in arms) + f"  ({time.time() - t0:.0f}s)")
     finally:
         log_store.close()
     df = pd.DataFrame(rows)
     if counted is not None:
         assert counted.calls == int(df.llm_calls.sum()), "every LLM call must be attributed to a case"
-        assert counted.calls <= C.LLM_MAX_ATTEMPTS * len(frames), "LLM budget exceeded"
+        assert counted.calls <= C.LLM_CALLS_PER_ORIGIN * len(frames), "LLM budget exceeded"
     return df
 
 

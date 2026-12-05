@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Callable
@@ -39,7 +40,11 @@ SYSTEM = (
     "stations most likely to run empty soonest, short distances, and never serve the same "
     "receiving station twice. A donor with a high from_p_full_60 is about to have no free dock: "
     "taking bikes from it fixes two problems with one stop (kind \"relieves_full\"), so prefer "
-    "it when the extra distance is small. Each move also gives the receiver's forecast range in 60 "
+    "it when the extra distance is small. You also get a baseline draft from the greedy rule (riskiest "
+    "receiver first, nearest donor). Keep the baseline unless you can name a concrete reason for each change: "
+    "a riskier station, a shorter move, or a donor about to fill up. Give that reason in the rationale. "
+    "Serving fewer at-risk stations or moving fewer bikes than the baseline without a reason makes the plan "
+    "worse. Each move also gives the receiver's forecast range in 60 "
     "minutes (to_q10_60 to to_q90_60) and the bikes needed to keep it stocked at the median "
     "(bikes_for_median) and if it drains fast (bikes_for_q10); say in the rationale which case the plan "
     "covers. You cannot execute anything: a human dispatcher reviews your "
@@ -51,6 +56,8 @@ SYSTEM = (
 LLM = Callable[[list[dict]], tuple[str, dict]]
 
 CANDS_MARKER = "Candidate moves (JSON):\n"
+BASELINE_MARKER = "Baseline draft from the greedy rule (JSON):\n"
+COMPARISON_MARKER = "Plan against the baseline, computed by code (JSON):\n"
 
 RETRY = ("The validator rejected your previous answer: {reason}. Nothing was dispatched. "
          "Answer again with one corrected JSON object in the same format, choosing only "
@@ -72,7 +79,10 @@ CRITIC = (
     "it. Every number was computed by code. Flag only concrete problems, naming the move id: a "
     "receiver whose to_p_empty_60 is low (below 0.3) while a riskier receiver is left out, a donor "
     "that would be left nearly empty (from_bikes_now minus bikes below 3), a distance above 2,000 m "
-    "when a nearer donor exists, or a rationale that does not mention the uncertainty. You cannot "
+    "when a nearer donor exists, or a rationale that does not mention the uncertainty. You also get the "
+    "greedy baseline plan and a comparison computed by code. Answer \"revise\" when the plan serves fewer "
+    "at-risk stations or moves fewer bikes than the baseline and the rationale gives no concrete reason "
+    "(a riskier station, a shorter move, a donor about to fill up). You cannot "
     'approve or execute anything. Answer with one JSON object: {"verdict": "pass" | "revise", '
     '"concerns": ["<move id>: <problem>", ...]}. Use "pass" with an empty list when nothing is wrong.'
 )
@@ -118,6 +128,37 @@ def read_review(raw: str) -> dict:
         return {"verdict": "unreadable", "concerns": [f"critic answer unreadable ({e})"]}
 
 
+def floor_moves(risk_df: pd.DataFrame) -> int:
+    """Stops the plan may not go below: receivers with p_empty_60 above C.FLOOR_P_EMPTY, up to the budget."""
+    return min(BUDGET, int((planner.receivers(risk_df).p_empty_60 > C.FLOOR_P_EMPTY).sum()))
+
+
+def apply_floor(plan: dict, floor: int) -> dict:
+    """max_moves = max(orchestrator's value, floor); records when the floor raised it."""
+    if plan["max_moves"] >= floor:
+        return plan | {"floor": floor, "floor_raised_from": None}
+    return plan | {"max_moves": floor, "floor": floor, "floor_raised_from": plan["max_moves"]}
+
+
+def plan_stats(moves: list[dict], cands: list[dict]) -> dict:
+    """Receivers served, at-risk receivers served (p_empty_60 above C.FLOOR_P_EMPTY) and bikes moved."""
+    by_id = {c["move_id"]: c for c in cands}
+    full = [by_id[m["move_id"]] | {"bikes": m["bikes"]} for m in moves if m["move_id"] in by_id]
+    return {"moves": len(full), "receivers": len({m["to_id"] for m in full}),
+            "at_risk_receivers": len({m["to_id"] for m in full if m["to_p_empty_60"] > C.FLOOR_P_EMPTY}),
+            "bikes": int(sum(m["bikes"] for m in full))}
+
+
+def vs_greedy(moves: list[dict], baseline: list[dict], cands: list[dict]) -> dict:
+    """Plan against the greedy baseline, computed by code for the critic, the trace and the dashboard."""
+    p, b = plan_stats(moves, cands), plan_stats(baseline, cands)
+    return {"plan": p, "baseline": b,
+            "fewer_at_risk_receivers": p["at_risk_receivers"] < b["at_risk_receivers"],
+            "fewer_receivers": p["receivers"] < b["receivers"], "fewer_bikes": p["bikes"] < b["bikes"],
+            "same_moves": sorted((m["move_id"], m["bikes"]) for m in moves)
+                          == sorted((m["move_id"], m["bikes"]) for m in baseline)}
+
+
 def critic_view(proposal: dict) -> dict:
     keep = ("move_id", "bikes", "kind", "from_name", "from_bikes_now", "from_spare", "from_p_full_60",
             "to_name", "to_bikes_now", "to_p_empty_60", "to_minutes_to_empty", "distance_m")
@@ -140,13 +181,53 @@ def prompt_view(cands: list[dict]) -> list[dict]:
     return [{k: v for k, v in c.items() if k not in planner.COORD_KEYS} for c in cands]
 
 
+def is_transient(err: BaseException) -> bool:
+    """HTTP 429 or 5xx, a timeout, or a dropped connection, from the Mistral SDK (mistralai 3.x on httpx2)
+    or from httpx. Anything else (400, 401, a bad answer) is not worth a second try."""
+    status = getattr(err, "status_code", None)  # mistralai.client.errors.MistralError (SDKError and friends)
+    if status is None:
+        status = getattr(getattr(err, "response", None), "status_code", None)  # httpx.HTTPStatusError
+    if isinstance(status, int):
+        return status == 429 or 500 <= status < 600
+    transport: tuple[type[BaseException], ...] = (TimeoutError, ConnectionError)
+    try:
+        import httpx
+        transport += (httpx.TransportError,)  # timeouts, connect and read errors
+    except ImportError:
+        pass
+    try:
+        import httpx2
+        transport += (httpx2.TransportError,)
+    except ImportError:
+        pass
+    try:
+        from mistralai.client.errors import NoResponseError
+        transport += (NoResponseError,)
+    except ImportError:
+        pass
+    return isinstance(err, transport)
+
+
+def with_retries(fn: Callable[[], object], delays: tuple[float, ...] = C.LLM_TRANSIENT_DELAYS_S,
+                 sleep: Callable[[float], None] | None = None):
+    """Run fn; on a transient failure wait and try again (len(delays) + 1 tries in all). Others raise at once."""
+    for wait in (*delays, None):
+        try:
+            return fn()
+        except Exception as e:
+            if wait is None or not is_transient(e):
+                raise
+            (sleep or time.sleep)(wait)
+    raise AssertionError("unreachable")
+
+
 def mistral_llm(messages: list[dict], effort: str | None = None) -> tuple[str, dict]:
     from mistralai.client import Mistral
 
     client = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
     extra = {"reasoning_effort": effort} if effort else {}
-    r = client.chat.complete(model=C.LLM_MODEL, messages=messages, temperature=0, top_p=1,
-                             response_format={"type": "json_object"}, **extra)
+    r = with_retries(lambda: client.chat.complete(model=C.LLM_MODEL, messages=messages, temperature=0, top_p=1,
+                                                  response_format={"type": "json_object"}, **extra))
     usage = {"input": r.usage.prompt_tokens, "output": r.usage.completion_tokens}
     content = r.choices[0].message.content
     if not isinstance(content, str):
@@ -158,12 +239,15 @@ def openai_llm(messages: list[dict]) -> tuple[str, dict]:
     """Stand-in for testing before Mistral credits arrive. Same contract as mistral_llm."""
     import httpx
 
-    r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=120,
-                   headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-                   json={"model": C.OPENAI_MODEL, "messages": messages, "temperature": 0,
-                         "response_format": {"type": "json_object"}})
-    r.raise_for_status()
-    body = r.json()
+    def post() -> dict:
+        r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=120,
+                       headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+                       json={"model": C.OPENAI_MODEL, "messages": messages, "temperature": 0,
+                             "response_format": {"type": "json_object"}})
+        r.raise_for_status()
+        return r.json()
+
+    body = with_retries(post)
     return body["choices"][0]["message"]["content"], {"input": body["usage"]["prompt_tokens"],
                                                       "output": body["usage"]["completion_tokens"]}
 
@@ -329,14 +413,19 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
             raw = call("orchestrator", "orchestrator.plan", orchestrator_llm,
                        [{"role": "system", "content": ORCHESTRATOR},
                         {"role": "user", "content": when + "Forecast agent summary (JSON):\n" + json.dumps(summary)}])
-            plan = read_brief(raw)
+            plan = apply_floor(read_brief(raw), floor_moves(r))
             orch.update(output=plan)
 
+        baseline = planner.greedy(cands, plan["max_moves"])
+        baseline_view = {"moves": baseline, "summary": plan_stats(baseline, cands)}
         with tracer.observe("agent", "drafter") as dr:
             messages = [
                 {"role": "system", "content": SYSTEM},
                 {"role": "user", "content": when + f"Orchestrator brief: {plan['brief']} Use at most "
                                             f"{plan['max_moves']} moves.\n"
+                                            f"{BASELINE_MARKER}{json.dumps(baseline_view)}\n"
+                                            "Keep this baseline unless you can name a concrete reason for each "
+                                            "change (a riskier station, a shorter move, a donor about to fill up).\n"
                                             f"{CANDS_MARKER}{json.dumps(prompt_view(cands))}"},
             ]
             proposal, raw = None, ""
@@ -359,7 +448,10 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
                 raw_review = call("critic", "critic.review", critic_llm,
                                   [{"role": "system", "content": CRITIC},
                                    {"role": "user", "content": when + "Drafted plan (JSON):\n"
-                                                               + json.dumps(critic_view(proposal))}])
+                                                               + json.dumps(critic_view(proposal)) + "\n"
+                                                               + BASELINE_MARKER + json.dumps(baseline_view) + "\n"
+                                                               + COMPARISON_MARKER
+                                                               + json.dumps(vs_greedy(proposal["moves"], baseline, cands))}])
                 review = read_review(raw_review) | {"revised": False}
                 if review["verdict"] == "revise":
                     revised_raw = call("drafter", "llm.chat.revise", llm,
@@ -379,14 +471,16 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
         run_cost = round(sum(known), 6) if known and len(known) == len(costs) else None
         agents = {"forecast_agent": {"model": C.MODEL_ID, "candidates": len(cands)},
                   "orchestrator": plan, "critic": review}
+        versus = vs_greedy(proposal["moves"] if proposal else [], baseline, cands)
         trace_id = tracer.trace_id()
         if proposal is None:
             store.log_event(action_id, "invalid", "guardrail", {"reason": reasons[-1], "reasons": reasons,
                                                                 "attempts": attempt, "raw": raw[:600],
-                                                                "agents": agents, "tokens": tokens,
+                                                                "agents": agents, "tokens": tokens, "vs_greedy": versus,
                                                                 "cost_usd": run_cost, "trace_id": trace_id})
             result = {"id": action_id, "status": "invalid", "reason": reasons[-1], "reasons": reasons,
                       "attempts": attempt, "llm_model": llm_name, "agents": agents, "tokens": tokens,
+                      "vs_greedy": versus,
                       "cost_usd": run_cost, "trace_id": trace_id, "trace_url": tracer.trace_url(trace_id)}
         else:
             with tracer.observe("tool", "planner.assign_trucks") as obs:
@@ -394,7 +488,7 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
                 obs.update(output=trucks)
             proposal |= {"origin": str(origin), "llm_model": llm_name, "forecast_model": C.MODEL_ID,
                          "attempts": attempt, "rejected_reasons": reasons, "trucks": trucks,
-                         "agents": agents, "tokens": tokens, "cost_usd": run_cost,
+                         "agents": agents, "tokens": tokens, "cost_usd": run_cost, "vs_greedy": versus,
                          "truck_assumptions": planner.truck_assumptions(),
                          "trace_id": trace_id, "trace_url": tracer.trace_url(trace_id)}
             store.log_event(action_id, "proposed", f"agent:{llm_name}", proposal)

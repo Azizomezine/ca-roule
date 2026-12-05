@@ -68,7 +68,14 @@ PUBLIC_TRACES = os.environ.get("VP_PUBLIC_TRACES", "1") == "1"
 LLM_PRICES_PER_M = {"mistral-large-4": (0.70, 2.10), "mistral-large-4-0": (0.70, 2.10)}
 
 # Agent guardrail retry (Nerve idea: the validator's reason goes back to the model once).
-LLM_MAX_ATTEMPTS = 2  # first answer + one retry; also the eval budget per origin
+LLM_MAX_ATTEMPTS = 2  # drafter: first answer + one retry
+# Most model calls one agent run can make: orchestrator, drafter with its retry, critic, one revision.
+LLM_CALLS_PER_ORIGIN = 1 + LLM_MAX_ATTEMPTS + 1 + 1
+# Transient API failures (HTTP 429, 5xx, timeouts, dropped connections) are retried inside one
+# call: 3 tries in all, waiting these many seconds before the second and the third.
+LLM_TRANSIENT_DELAYS_S = (1.0, 3.0)
+# Orchestrator floor: never plan fewer stops than stations above this p_empty_60 (up to the budget).
+FLOOR_P_EMPTY = 0.5
 
 # Truck routing after validation. Assumptions, not measurements: the route, its road
 # distance and the "leave by" time are estimates for the dispatcher to sanity-check.
