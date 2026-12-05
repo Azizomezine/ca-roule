@@ -65,6 +65,11 @@ def _epoch_ms(col: pd.Series) -> pd.Series:
     return (pd.to_datetime(col, utc=True).astype("datetime64[ms, UTC]").astype("int64")).astype("int64")
 
 
+def _q(text: str) -> str:
+    """A string literal body for SQL: run ids are ours, but never trust a quote."""
+    return str(text).replace("\\", "\\\\").replace("'", "\\'")
+
+
 def _ids_sql(ids) -> str:
     return ", ".join(str(int(i)) for i in ids)
 
@@ -295,20 +300,23 @@ class Store:
 
     # --- dashboard readers ---------------------------------------------------
 
-    def origins(self, split: str = "holdout") -> list[pd.Timestamp]:
-        """Forecast origins with a stored risk table, oldest first, in Paris time."""
-        d = self.df(f"SELECT DISTINCT origin FROM vp.risk_60 WHERE split = '{split}' ORDER BY origin")
+    def origins(self, split: str = "holdout", run_id: str | None = None) -> list[pd.Timestamp]:
+        """Forecast origins with a stored risk table, oldest first, in Paris time. With
+        `run_id`, only that run's origins (the dashboard pins the frozen backtest run)."""
+        run = f" AND run_id = '{_q(run_id)}'" if run_id else ""
+        d = self.df(f"SELECT DISTINCT origin FROM vp.risk_60 WHERE split = '{split}'{run} ORDER BY origin")
         return [pd.Timestamp(t) for t in _local(d.origin)] if len(d) else []
 
-    def risk_at(self, origin: pd.Timestamp) -> pd.DataFrame:
-        """The risk table at `origin` from the latest run that has it: the columns of
-        results/replay.parquet, one row per station, ordered by station id."""
+    def risk_at(self, origin: pd.Timestamp, run_id: str | None = None) -> pd.DataFrame:
+        """The risk table at `origin` from `run_id`, or from the latest run that has it when
+        `run_id` is None: the columns of results/replay.parquet, one row per station, ordered by station id."""
         o = _sql_ts(origin)
         cols = ", ".join(c for c in RISK_COLUMNS)
+        run = f"'{_q(run_id)}'" if run_id else f"(SELECT max(run_id) FROM vp.risk_60 WHERE origin = {o})"
         d = self.df(
             f"""
             SELECT {cols} FROM vp.risk_60
-            WHERE origin = {o} AND run_id = (SELECT max(run_id) FROM vp.risk_60 WHERE origin = {o})
+            WHERE origin = {o} AND run_id = {run}
             ORDER BY station_id
             """
         )
@@ -317,18 +325,19 @@ class Store:
             d[c] = d[c].astype(float)
         return d[list(RISK_COLUMNS)].reset_index(drop=True)
 
-    def band(self, origin: pd.Timestamp, station_ids) -> pd.DataFrame:
-        """Forecast band at `origin` for the given stations, latest run: station_id, target_ts
-        (Paris time), q10, q50, q90 and actual (NaN where the station did not report)."""
+    def band(self, origin: pd.Timestamp, station_ids, run_id: str | None = None) -> pd.DataFrame:
+        """Forecast band at `origin` for the given stations, from `run_id` (latest run when None):
+        station_id, target_ts (Paris time), q10, q50, q90 and actual (NaN where the station did not report)."""
         ids = list(np.atleast_1d(station_ids))
         if not ids:
             return pd.DataFrame(columns=list(BAND_COLUMNS))
         o = _sql_ts(origin)
+        run = f"'{_q(run_id)}'" if run_id else f"(SELECT max(run_id) FROM vp.forecast_steps WHERE origin = {o})"
         d = self.df(
             f"""
             SELECT station_id, target_ts, q10, q50, q90, actual FROM vp.forecast_steps
             WHERE origin = {o} AND station_id IN ({_ids_sql(ids)})
-              AND run_id = (SELECT max(run_id) FROM vp.forecast_steps WHERE origin = {o})
+              AND run_id = {run}
             ORDER BY station_id, step
             """
         )

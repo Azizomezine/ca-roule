@@ -210,7 +210,12 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
             name = "llm.chat" if attempt == 1 else "llm.chat.retry"
             with tracer.observe("generation", name, model=llm_name, input=messages,
                                 metadata={"attempt": attempt}) as gen:
-                raw, usage = llm(messages)
+                try:
+                    raw, usage = llm(messages)
+                except Exception as e:  # tell the dashboard which call failed and why the earlier one was refused
+                    e.attempt, e.rejected_reasons, e.action_id = attempt, list(reasons), action_id
+                    e.trace_id = tracer.trace_id()
+                    raise
                 gen.update(output=raw, usage_details=usage)
             with tracer.observe("guardrail", "validate-proposal", input=raw, metadata={"attempt": attempt}) as obs:
                 proposal, reason = validate(raw, cands)
