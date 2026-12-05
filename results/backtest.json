@@ -7,7 +7,7 @@
     "2026-11-28 00:00:00+01:00",
     "2026-12-05 00:00:00+01:00"
   ],
-  "seconds": 1042,
+  "seconds": 1108,
   "origins": 28,
   "mae_by_horizon_min": {
     "minutes": [
@@ -89,6 +89,118 @@
   "pass_line": {
     "rule": "top-30 precision > persistence AND MAE@60 <= 0.9 x persistence",
     "passed": true
+  },
+  "run_id": "20261205T045046Z-663b8c",
+  "inputs_sha256": {
+    "files": {
+      "snapshots/2026-10-27.parquet": "bb3c4f75f4280fa5ea3b7237772d8f1db0d90e4649582c8aa384274ef1a2f006",
+      "snapshots/2026-10-28.parquet": "4d19c7c01071300b0045a3ecb36f4c69915541d6d659207326075acfc957cb99",
+      "snapshots/2026-10-29.parquet": "b5d06983c31f613aeb54a0e8ee1816927515932ec1e9eb0a06d21bde8c2e9824",
+      "snapshots/2026-10-30.parquet": "26daa4a867e6108ff75696f1e6f90e76c4315ed3c3c91b5f2f2e882bb431c833",
+      "snapshots/2026-10-31.parquet": "83df206db7b2f291510d4ba3cadff800b161534f95a3ee104928100a925e7d11",
+      "snapshots/2026-11-01.parquet": "4b140f7229adbc204450e67a42436eda804cd316a990701bc432312fa796e7e5",
+      "snapshots/2026-11-02.parquet": "b7b6567fc42c7466cb27893f443e91faa1e17ba7720f367d0d82b2dc378618b3",
+      "snapshots/2026-11-03.parquet": "1125dbfffb4899e431aed3b747fe51771f03be458f3a832f42022d75661bad83",
+      "snapshots/2026-11-04.parquet": "66b8191f94554ba6594d35f77d6b6f6d3691059336262e3b0996a18ce58c8458",
+      "snapshots/2026-11-05.parquet": "fbe67fa4c386f3876e18d782c2fb9b7ff864c7d693f06be1c8e09b2422043cc2",
+      "snapshots/2026-11-06.parquet": "7b311dc8e589d3f427f2638aba201f4ddc04d12afc585ecbb48a657b2360f0ac",
+      "snapshots/2026-11-07.parquet": "7171cc8974578e1bb7fb7ddb626583d8ea4ca0c4d9f5897b36fee42b877ab9c4",
+      "snapshots/2026-11-08.parquet": "4aa4c369fc2814984956a79121a81f15ab6bc553a151d2f57548bb245462bfca",
+      "snapshots/2026-11-09.parquet": "0dd32679de2ac034174d845790352343c22744f7f9c5a076efeeaa50c612136c",
+      "snapshots/2026-11-10.parquet": "14bf637efe0dc1b38023bb20fcbf2797f960e9e4fd8af9c59fbc440a8a6e255e",
+      "snapshots/2026-11-11.parquet": "62bdbe120524307b2a3bb03004d0bb8d228bd33ce15103a8aeef3b71b0cb5548",
+      "snapshots/2026-11-12.parquet": "d64940a319bb9d3e4c95c42f207e9ba719c262029b2733c1746981c84a503019",
+      "snapshots/2026-11-13.parquet": "b902e28b3c270e4a38ada5a205b82a3bc74f3d496b04443a558df41c688c17c1",
+      "snapshots/2026-11-14.parquet": "eb7b72da5d55920e64b04e9d084f1f6eb12e4466ca64030770f43c1e365ba4ad",
+      "snapshots/2026-11-15.parquet": "8844f29128e8fd984cad282a44ad81f4964892f499877a0d79e9ab7bdb869872",
+      "snapshots/2026-11-16.parquet": "a0ed1486be42d95ed9af2917681638e8b0d8e85d3c13cac8d3fe6fdb41089aee",
+      "snapshots/2026-11-17.parquet": "e90b485a5501d00310a45cbe6633f718dd743ec552e3a9d050e7dadffe2c1b2e",
+      "snapshots/2026-11-18.parquet": "b321b8bedad77eb447b048bb668560c2bc5d527864bcf1435c7d508f78143ebf",
+      "snapshots/2026-11-19.parquet": "dde1da12ae9866d1d06ed47f007bdb2048a3217f7e654be4688abd3f385b3d34",
+      "snapshots/2026-11-20.parquet": "b1e4ad0c58135e2ae5e7b23cdc0cc8e8f040e7bc3bf93adbb34789d419e84f4d",
+      "snapshots/2026-11-21.parquet": "dc5e2cae96bce99c97943d598c8ad1ab0aa7665521410c68d08caef1c49817b6",
+      "snapshots/2026-11-22.parquet": "074b9661e35ebd16a9487a2261c156a3153336b7f03f82385368a0d4974fb7f8",
+      "snapshots/2026-11-23.parquet": "86925a91ef6f2aa7be7941a7db08886804a128f1632bd1af1272c50ff6814f47",
+      "snapshots/2026-11-24.parquet": "6a0283706e401fd4412179abe4dce1ff170ba6e4d6b94d286220c5a1e516c440",
+      "snapshots/2026-11-25.parquet": "a82fef93493807cfe3baf78791e9e5932051bdf747d4b48c1e2ae3e3cff93463",
+      "snapshots/2026-11-26.parquet": "2355a2ed95717f9907edccad4d290183cbcebe4305de862eeb5c2d1effb94bb2",
+      "snapshots/2026-11-27.parquet": "f3373da337fd59ce11fa1f2cd27c1458cb120acb94978055b417b2858709f5fd",
+      "snapshots/2026-11-28.parquet": "92e184cc37ea0fe3c0cd9a3b6014b08564e2a738a78c771f8d29fb23b9bac175",
+      "snapshots/2026-11-29.parquet": "fe704e81687446104632d6d59606540737bd866ec08e50276df7941cf5719cd0",
+      "snapshots/2026-11-30.parquet": "fd65557ea761a869e42b3fd48692a3b3f1bd410bee7f62d789f3e00cd385c4bf",
+      "snapshots/2026-12-01.parquet": "b112824f1f33de9e46fa4018f304066aec29da4d385ee6e270f8357d2e64fe9d",
+      "snapshots/2026-12-02.parquet": "29ba829f44579b4682ac1b48e51226cf5057f622fed0864110412bff5ffbb524",
+      "snapshots/2026-12-03.parquet": "3a0394067d65682d5f9c16be0f1c716b9cb28de6358a7a989137ccc50ed79eb2",
+      "snapshots/2026-12-04.parquet": "0c89af79db7bfb15cbfeb0c02810347489d0606e4955085da8dec313417b2b27",
+      "stations.csv": "601bb9a62197539c37ba6221b0521f4e2319fceaec2cc37664766ee8719ad597"
+    },
+    "combined": "4f0ec793932cf34c5711b7dc0ef2273621ae58fab245d11297b7d790dbd0b2e7",
+    "count": 40
+  },
+  "added_after_protocol": {
+    "wql": {
+      "timestral": 0.0918,
+      "persistence": 0.1785,
+      "seasonal_week": 0.4318
+    },
+    "wql_levels": [
+      0.01,
+      0.05,
+      0.1,
+      0.15,
+      0.2,
+      0.25,
+      0.3,
+      0.35,
+      0.4,
+      0.45,
+      0.5,
+      0.55,
+      0.6,
+      0.65,
+      0.7,
+      0.75,
+      0.8,
+      0.85,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "coverage_q10_q90_by_horizon": [
+      0.779,
+      0.777,
+      0.78,
+      0.778,
+      0.782,
+      0.787,
+      0.786,
+      0.787
+    ],
+    "bootstrap": {
+      "method": "paired over origins, percentile 95% interval",
+      "precision_at_30_timestral_minus_persistence": {
+        "point": 0.13095238095238096,
+        "ci95": [
+          0.07976190476190476,
+          0.18214285714285713
+        ],
+        "share_above_zero": 1.0,
+        "origins": 28,
+        "resamples": 10000,
+        "seed": 20261205
+      },
+      "mae60_ratio_timestral_over_persistence": {
+        "point": 0.7831339748616762,
+        "ci95": [
+          0.726639488583992,
+          0.8463716298919417
+        ],
+        "share_below_0_9": 0.9996,
+        "origins": 28,
+        "resamples": 10000,
+        "seed": 20261205
+      }
+    }
   },
   "per_origin": [
     {
