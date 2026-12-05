@@ -21,7 +21,7 @@ import plotly.graph_objects as go
 import pydeck as pdk
 import streamlit as st
 
-from videplein import agent, approval, live, planner, risk, simulate, tracing
+from videplein import agent, approval, daily_plan, live, planner, risk, simulate, tracing
 from videplein import config as C
 from videplein.store import Store
 
@@ -43,7 +43,7 @@ PARIS_LAT, PARIS_LON, PARIS_ZOOM = 48.8566, 2.3433, 10.4  # opening view: Paris 
 # The camera cannot leave the atlas frame and its margin band (deck.gl MapState maxBounds).
 MAX_BOUNDS = [[LO0 - .02, LA0 - .012], [LO1 + .02, LA1 + .012]]
 STEPS = {0: "Forecast", 2: "+30 min", 4: "+60 min, result", 8: "+2 h"}
-TABS = ["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"]
+TABS = ["Replay last week", "Plan and approve", "28M daily replay", "Evaluation", "Live now", "Action log"]
 
 st.markdown("""
 <style>
@@ -321,11 +321,131 @@ else:
     model_chip = "<span class='chip warn'>⚠ No model key: greedy rule</span>"
 lf_chip = ("<span class='chip ok'>✓ Langfuse on</span>" if tracer().enabled
            else "<span class='chip warn'>⚠ Langfuse off</span>")
+header_model = "Timestral-28M" if ss.get("tab") == "28M daily replay" else "Timestral-123M"
 st.markdown(f"<div class='vp-top'><span class='vp-brand'>🔴🔵 Ça Roule</span><span>"
-            f"<span class='chip wide'>Timestral-123M</span><span class='chip wide'>ClickHouse</span>"
+            f"<span class='chip wide'>{header_model}</span><span class='chip wide'>ClickHouse</span>"
             f"{model_chip}{lf_chip}</span></div>", unsafe_allow_html=True)
 
-replay_t, plan_t, eval_t, live_t, log_t = st.tabs(TABS, default="Replay last week", on_change="rerun", key="tab")
+replay_t, plan_t, daily_t, eval_t, live_t, log_t = st.tabs(
+    TABS, default="Replay last week", on_change="rerun", key="tab"
+)
+
+
+@st.cache_data(ttl=60)
+def daily_replay(issued: pd.Timestamp, number: int):
+    snapshot, hourly = daily_plan.replay(store(), issued, number)
+    return snapshot, daily_plan.scores(store(), hourly)
+
+
+def daily_review(ledger: Store, result: dict, operator: str, phrase: str, *, judge: bool = False,
+                 rejection: str = "") -> None:
+    action_id = result["id"]
+    mode = "judge simulation" if judge else "manual"
+    trace_id = result.get("trace_id")
+    trace_args = {"trace_context": {"trace_id": trace_id}} if trace_id else {}
+    with tracer().observe("guardrail", "dispatcher.review", input={"mode": mode, "action_id": action_id},
+                          **trace_args) as obs:
+        if rejection:
+            status = approval.reject(ledger, action_id, operator, rejection)
+        else:
+            status = approval.decide(ledger, action_id, operator, phrase)
+        obs.update(output={"decision": status, "simulated": judge})
+    if status == "approved":
+        with tracer().observe("tool", "dispatch.dry_run", input={"mode": mode, "action_id": action_id},
+                              **trace_args) as obs:
+            receipt = approval.execute(ledger, action_id)
+            obs.update(output={"receipt": receipt, "sent_to_trucks": False})
+    score = "judge_simulation" if judge else "human_decision"
+    tracer().score(trace_id, score, status)
+    tracer().flush()
+
+
+def daily_view():
+    st.subheader("Timestral-28M daily replay")
+    st.caption("Historical forecasts issued at 04:00 Paris time. Alerts are evaluated over three-hour blocks.")
+    dates = daily_plan.origins(store())
+    if not dates:
+        st.info("No daily forecasts with station metadata are available in this database.")
+        return
+    c1, c2 = st.columns(2)
+    issued = c1.selectbox("Forecast issued", dates, format_func=lambda t: t.strftime("%d %b %Y at %H:%M"))
+
+    def block_label(number):
+        begin = issued + pd.Timedelta(hours=3 * (number - 1) + 1)
+        end = begin + pd.Timedelta(hours=3)
+        return f"{begin:%H:%M}–{end:%H:%M}"
+
+    number = c2.selectbox("Three-hour block", range(1, 9), format_func=block_label)
+    snap, scores = daily_replay(issued, number)
+    if not scores.empty:
+        st.dataframe(scores, hide_index=True)
+        st.caption("Scores use stations with observations in all three hours and apply the same thresholds to the observed stocks.")
+    else:
+        st.info("Complete observations are unavailable for this block.")
+    st.write(f"{len(snap.candidates)} legal transfers from stocks observed at the start of the replay block.")
+    judge = C.JUDGE_DEMO and st.toggle("Automatic judge simulation", value=True)
+    if judge:
+        st.caption("Simulated approval and dry-run receipt. This mode uses a separate action log.")
+    if C.JUDGE_DEMO:
+        if "daily_judge_log" not in ss:
+            ss["daily_judge_log"] = Store()
+        ledger = ss["daily_judge_log"]
+    else:
+        ledger = store()
+    key = f"daily:{issued.isoformat()}:{number}:{'judge' if judge else 'manual'}"
+    ready = bool(snap.candidates) and tracer().enabled and llm_name.startswith("mistral")
+    if not ready and snap.candidates:
+        st.info("Configure Mistral and Langfuse to request a traced plan.")
+    label = "Run automatic judge demo" if judge else "Generate a test plan"
+    if st.button(label, type="primary", key=f"ask:{key}", disabled=not ready):
+        ss["plan"].pop(key, None)
+        with st.spinner("Large 4 is drafting and validating the plan…"):
+            try:
+                result = agent.propose(
+                    ledger, tracer(), snap.origin, snap=snap,
+                    context={"purpose": "28M daily replay", "issued_at": str(issued), "block": number,
+                             "approval_mode": "judge simulation" if judge else "manual"},
+                )
+                ss["plan"][key] = result
+                if judge and result["status"] == "proposed":
+                    daily_review(ledger, result, "Automated judge simulation",
+                                 approval.confirmation_phrase(result["id"]), judge=True)
+            except Exception as error:
+                st.error(f"Planning failed ({type(error).__name__}).")
+                if trace_url := tracer().trace_url(getattr(error, "trace_id", None)):
+                    st.link_button("Open Langfuse trace", trace_url)
+    result = ss["plan"].get(key)
+    if not result:
+        return
+    if result.get("trace_url"):
+        st.link_button("Open Langfuse trace", result["trace_url"])
+    if result["status"] != "proposed":
+        st.warning("The validator rejected the proposal.")
+        return
+    action_id = result["id"]
+    st.success(f"Validated test plan · {len(result['moves'])} transfers")
+    st.dataframe(pd.DataFrame(result["moves"])[["from_name", "to_name", "bikes", "distance_m"]], hide_index=True)
+    events = ledger.events(action_id)
+    status = str(events.event.iloc[-1])
+    if status == "executed_dry_run":
+        st.code(json.loads(events.payload.iloc[-1])["message"], language="text")
+    elif status == "rejected":
+        st.info("The dispatcher rejected this plan.")
+    elif status == "proposed" and not judge:
+        phrase = approval.confirmation_phrase(action_id)
+        st.caption("A dispatcher must approve the proposal before the dry run.")
+        operator = st.text_input("Dispatcher name", key=f"daily:operator:{action_id}")
+        typed = st.text_input(f"Type {phrase} to approve", key=f"daily:phrase:{action_id}")
+        reason = st.text_input("Reason for rejection", key=f"daily:reject-reason:{action_id}")
+        c1, c2 = st.columns(2)
+        if c1.button("Approve and simulate", key=f"daily:approve:{action_id}",
+                     disabled=not operator.strip() or typed.strip() != phrase):
+            daily_review(ledger, result, operator, typed)
+            st.rerun()
+        if c2.button("Reject proposal", key=f"daily:reject:{action_id}",
+                     disabled=not operator.strip() or not reason.strip()):
+            daily_review(ledger, result, operator, "", rejection=reason)
+            st.rerun()
 
 
 # ---------------------------------------------------------------- replay -------------
@@ -1283,6 +1403,9 @@ if replay_t.open:
 if plan_t.open:
     with plan_t:
         plan_view()
+if daily_t.open:
+    with daily_t:
+        daily_view()
 if eval_t.open:
     with eval_t:
         eval_view()

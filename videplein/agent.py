@@ -320,6 +320,7 @@ class Snapshot:
     risk: pd.DataFrame
     candidates: list[dict]
     sql: list[dict] | None = None  # [{"label", "sql"}]: the queries that produced `risk`
+    forecast_params: dict | None = None
 
     @classmethod
     def from_risk(cls, origin: pd.Timestamp, risk_df: pd.DataFrame, sql: list[dict] | None = None) -> "Snapshot":
@@ -396,9 +397,14 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
                 if len(grid.index):
                     sql.append({"label": "History cut at the origin (the rows Store.history reads, ts < origin)",
                                 "sql": history_sql(origin, grid.station_ids, grid.index[0])})
-            with tracer.observe("tool", "timestral.forecast", input={"model": C.MODEL_ID, "horizon_min": C.HORIZON * 15,
-                                                                      "context_days": C.CONTEXT_DAYS,
-                                                                      "cached": snap is not None}) as obs:
+            params = snap.forecast_params if snap is not None else None
+            forecast_input = {
+                "model": params["model"] if params else C.MODEL_ID,
+                "horizon_min": params["horizon_min"] if params else C.HORIZON * 15,
+                "context_days": C.CONTEXT_DAYS,
+                "cached": snap is not None,
+            }
+            with tracer.observe("tool", "timestral.forecast", input=forecast_input) as obs:
                 snap = snap or snapshot(grid, stations, origin)
                 obs.update(output={"stations_forecast": int(len(snap.risk))})
             with tracer.observe("tool", "risk.table") as obs:
@@ -408,13 +414,21 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
             with tracer.observe("tool", "planner.candidates") as obs:
                 cands = snap.candidates
                 obs.update(output={"candidates": len(cands)})
-            provenance = {"sql": sql, "timestral": F.call_params(len(snap.risk), None if snap.fc is None else snap.fc.levels),
-                          "scale": store.scale()}
+            forecast_params = params or F.call_params(len(snap.risk), None if snap.fc is None else snap.fc.levels)
+            provenance = {"sql": sql, "timestral": forecast_params, "scale": store.scale()}
             fa.update(input={"origin": str(origin), "sql": sql},
                       output={"stations_forecast": int(len(snap.risk)), "candidates": len(cands),
                               "timestral": provenance["timestral"], "scale": provenance["scale"]})
 
         when = f"Time: {origin.tz_convert(C.TZ):%A %d %B %H:%M} (Paris).\n"
+        if params and params.get("decision_horizon_min") == 180:
+            when += (
+                "This replay plans a three-hour block from hourly Timestral-28M forecasts. "
+                "Legacy *_60 fields describe this block, not a one-hour forecast. Their probability "
+                "is the highest hourly probability against the low-stock or low-dock threshold, "
+                "not the probability of any event over the block. The quantiles and deadlines "
+                "describe the first alerted hour. Use the provided legal moves.\n"
+            )
         with tracer.observe("agent", "orchestrator") as orch:
             r = snap.risk
             summary = {"stations": int(len(r)),
@@ -481,7 +495,8 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
 
         known = [c for c in costs if c is not None]
         run_cost = round(sum(known), 6) if known and len(known) == len(costs) else None
-        agents = {"forecast_agent": {"model": C.MODEL_ID, "candidates": len(cands), **provenance},
+        forecast_model = provenance["timestral"]["model"]
+        agents = {"forecast_agent": {"model": forecast_model, "candidates": len(cands), **provenance},
                   "orchestrator": plan, "critic": review}
         versus = vs_greedy(proposal["moves"] if proposal else [], baseline, cands)
         trace_id = tracer.trace_id()
@@ -498,7 +513,7 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
             with tracer.observe("tool", "planner.assign_trucks") as obs:
                 trucks = planner.assign_trucks(proposal["moves"], origin)
                 obs.update(output=trucks)
-            proposal |= {"origin": str(origin), "llm_model": llm_name, "forecast_model": C.MODEL_ID,
+            proposal |= {"origin": str(origin), "llm_model": llm_name, "forecast_model": forecast_model,
                          "attempts": attempt, "rejected_reasons": reasons, "trucks": trucks,
                          "agents": agents, "tokens": tokens, "cost_usd": run_cost, "vs_greedy": versus,
                          "truck_assumptions": planner.truck_assumptions(),

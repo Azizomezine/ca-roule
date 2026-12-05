@@ -23,6 +23,7 @@ def main() -> int:
     sub.add_parser("check-clickhouse", help="test the configured SQL connection without creating tables")
     sub.add_parser("daily-init", help="create the hourly Vélib tables and block-alert view")
     sub.add_parser("daily-import", help="bootstrap hourly history from downloaded raw GBFS snapshots")
+    sub.add_parser("daily-stations", help="import station names and coordinates for the hourly replay")
     sub.add_parser("daily-capture", help="capture the latest official Vélib GBFS snapshot")
     daily_parser = sub.add_parser("daily-forecast", help="publish the 04:00 Timestral-28M forecast")
     daily_parser.add_argument("--at", help="historical 04:00 Europe/Paris origin for a replay")
@@ -91,7 +92,10 @@ def main() -> int:
         try:
             daily.init(store)
             if args.cmd == "daily-import":
-                print(json.dumps({"hourly_rows_written": daily.import_archive(store)}))
+                print(json.dumps({"stations": daily.import_stations(store),
+                                  "hourly_rows_written": daily.import_archive(store)}))
+            elif args.cmd == "daily-stations":
+                print(json.dumps({"stations": daily.import_stations(store)}))
             elif args.cmd == "daily-capture":
                 print(json.dumps({"hourly_rows_written": daily.capture(store)}))
             elif args.cmd == "daily-forecast":

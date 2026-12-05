@@ -47,8 +47,21 @@ def init(store: Store) -> None:
             bikes UInt16, docks UInt16
         ) ENGINE = ReplacingMergeTree(observed_at) ORDER BY (station_id, hour_ts)
     """)
+    command("""
+        CREATE TABLE IF NOT EXISTS vp.velib_stations (
+            station_id UInt64, name String, lat Float64, lon Float64
+        ) ENGINE = ReplacingMergeTree ORDER BY station_id
+    """)
     command(FORECAST_DDL)
     command(BLOCKS_DDL)
+
+
+def import_stations(store: Store, path: Path = C.STATIONS_CSV) -> int:
+    columns = ["station_id", "name", "lat", "lon"]
+    rows = pd.read_csv(path, usecols=columns)[columns].dropna().drop_duplicates("station_id")
+    store._insert_frame("vp.velib_stations", rows,
+                        "INSERT INTO vp.velib_stations SELECT station_id, name, lat, lon FROM Python(rows)")
+    return len(rows)
 
 
 def write_hours(store: Store, rows: pd.DataFrame) -> int:

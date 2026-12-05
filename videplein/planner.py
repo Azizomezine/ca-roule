@@ -26,7 +26,8 @@ def haversine_m(lat1, lon1, lat2, lon2) -> np.ndarray:
 
 def receivers(risk: pd.DataFrame, k: int = C.ALERT_BUDGET, min_p: float = 0.3) -> pd.DataFrame:
     """The k stations most likely to run empty within the hour (not already empty)."""
-    r = risk[(risk.p_empty_60 >= min_p) & (risk.bikes_now > 0) & (risk.docks_now > 0)]
+    alert = risk.empty_alert if "empty_alert" in risk else risk.p_empty_60 >= min_p
+    r = risk[alert & (risk.bikes_now > 0) & (risk.docks_now > 0)]
     return r.sort_values(["p_empty_60", "bikes_now"], ascending=[False, True]).head(k)
 
 
@@ -49,7 +50,7 @@ def candidates(risk: pd.DataFrame, per_receiver: int = 3, full_per_receiver: int
     rec, don = receivers(risk), donors(risk)
     if rec.empty or don.empty:
         return []
-    full = don.p_full_60.to_numpy() >= min_p_full
+    full = don.full_alert.to_numpy() if "full_alert" in don else don.p_full_60.to_numpy() >= min_p_full
     out = []
     for _, r in rec.iterrows():
         dist = haversine_m(r.lat, r.lon, don.lat.to_numpy(), don.lon.to_numpy())
