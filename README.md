@@ -95,5 +95,3 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 ![Animated architecture: Hugging Face to ClickHouse to Timestral to risk and planner to Mistral Large 4, then validator, dispatcher approval, dry run and dashboard; agent runs traced in Langfuse](docs/architecture.gif)
 
 [Still image](docs/architecture.png) · [Interactive version](docs/architecture.html) (open in a browser: pan, zoom, guided views, links to source) · [Archify spec](docs/architecture.archify.json)
-
-[Five-minute demo script](docs/PITCH.md) · [Dashboard design](design/SPEC.md) · [Build notes](STATUS.md) · [Credits and upstream licenses](NOTICE.md)
