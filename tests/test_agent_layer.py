@@ -172,3 +172,114 @@ def test_replay_reports_network_wide_minutes():
     sim = simulate.replay(grid, ORIGIN, [{"to_id": 1, "from_id": 10, "bikes": 4}], cap=np.full(3, 20.0))
     assert sim["empty_min_all_with"] == 8 * 15  # only the untouched station stays empty
     assert sim["empty_min_with"] == 0  # touched-only metric unchanged
+
+
+# --- three-arm evaluation ----------------------------------------------------------------
+
+def eval_world():
+    """Risk table from test_pipeline on a grid: receivers hit zero after the origin, donors full of bikes."""
+    rt = risk_table()
+    ids = rt.station_id.to_numpy()
+    index = pd.date_range(ORIGIN.tz_convert("UTC") - pd.Timedelta(hours=24), periods=96 + 8, freq="15min")
+    bikes = np.repeat(rt.bikes_now.to_numpy(dtype=float)[:, None], len(index), axis=1)
+    receivers = rt.p_empty_60.to_numpy() > 0.5
+    bikes[receivers, 96 + 1:] = 0  # receivers empty from the second slot after the origin
+    docks = rt.capacity.to_numpy(dtype=float)[:, None] - bikes
+    stations = rt[["station_id", "name", "lat", "lon", "capacity"]]
+    return Grid(ids, index, bikes, docks), stations, {ORIGIN: rt}
+
+
+def test_eval_invalid_llm_counts_as_none_and_is_reported():
+    from videplein import evaluate
+
+    grid, stations, frames = eval_world()
+    cands = planner.candidates(frames[ORIGIN])
+    liar = Scripted(served_twice(cands), served_twice(cands))
+    df = evaluate.run_cases(grid, stations, frames, liar, "liar", tracing.Tracer(None), allow_untraced=True,
+                            log=lambda *_: None)
+    by = df.set_index("arm")
+    assert list(df.arm) == ["none", "greedy", "llm"] and len(liar.calls) == 2
+    assert by.loc["llm", "status"] == "invalid" and by.loc["llm", "counts_as_none"]
+    assert by.loc["llm", "attempts"] == 2 and by.loc["llm", "llm_calls"] == 2
+    assert by.loc["llm", "zero_bike_min"] == by.loc["none", "zero_bike_min"]
+    assert by.loc["greedy", "zero_bike_min"] < by.loc["none", "zero_bike_min"]
+    s = evaluate.summarize(df)
+    assert s["per_arm"]["llm"]["counted_as_none"] == 1 and s["per_arm"]["llm"]["invalid_cases"]
+    assert s["paired"]["llm_minus_none"]["zero_bike_min"]["total"] == 0
+    assert s["paired"]["greedy_minus_none"]["zero_bike_min"]["total"] < 0
+
+
+def test_eval_retry_success_matches_greedy_when_the_model_answers_greedy():
+    from videplein import evaluate
+
+    grid, stations, frames = eval_world()
+    cands = planner.candidates(frames[ORIGIN])
+    llm = Scripted(served_twice(cands), greedy_answer(cands))
+    df = evaluate.run_cases(grid, stations, frames, llm, "fake", tracing.Tracer(None), allow_untraced=True,
+                            log=lambda *_: None).set_index("arm")
+    assert df.loc["llm", "status"] == "proposed" and df.loc["llm", "attempts"] == 2
+    assert df.loc["llm", "zero_bike_min"] == df.loc["greedy", "zero_bike_min"]
+    assert json.loads(df.loc["llm", "trucks_json"])
+
+
+def test_bootstrap_ci_brackets_the_mean_and_is_seeded():
+    from videplein import evaluate
+
+    d = np.array([-90.0, -135, -60, 0, -30])
+    mean, lo, hi = evaluate.bootstrap_ci(d)
+    assert lo <= mean <= hi and mean == d.mean()
+    assert evaluate.bootstrap_ci(d) == (mean, lo, hi)
+    assert evaluate.bootstrap_ci(np.zeros(4)) == (0.0, 0.0, 0.0)
+
+
+class FakeLangfuse:
+    """Records dataset, experiment and score calls the way evaluate.log_langfuse makes them."""
+
+    def __init__(self):
+        self.items, self.runs, self.scores = {}, [], []
+
+    def get_dataset(self, name):
+        if not self.items:
+            raise LookupError(name)
+        items = [type("Item", (), {"id": k, "input": v["input"]}) for k, v in self.items.items()]
+        return type("Dataset", (), {"items": items})
+
+    def create_dataset(self, **kw):
+        pass
+
+    def create_dataset_item(self, **kw):
+        self.items[kw["id"]] = kw
+
+    def run_experiment(self, *, data, task, evaluators, run_name, **_):
+        results = []
+        for item in data:
+            out = task(item=item)
+            evals = [e for ev in evaluators for e in ev(input=item.input, output=out)]
+            results.append((item.id, out, evals))
+        self.runs.append((run_name, results))
+        return type("Res", (), {"item_results": results, "experiment_id": run_name, "experiment_url": None})
+
+    def create_score(self, **kw):
+        self.scores.append(kw)
+
+    def flush(self):
+        pass
+
+
+def test_langfuse_log_has_one_item_per_origin_and_one_run_per_arm():
+    from videplein import evaluate
+
+    grid, stations, frames = eval_world()
+    cands = planner.candidates(frames[ORIGIN])
+    df = evaluate.run_cases(grid, stations, frames, Scripted(greedy_answer(cands)), "fake", tracing.Tracer(None),
+                            allow_untraced=True, log=lambda *_: None)
+    df.loc[df.arm == "llm", "trace_id"] = "t" * 32
+    fake = FakeLangfuse()
+    out = evaluate.log_langfuse(fake, df, "test", log=lambda *_: None)
+    assert len(fake.items) == 1 and [r[0] for r in fake.runs] == ["test none", "test greedy", "test llm"]
+    assert set(out["runs"]) == {"none", "greedy", "llm"}
+    llm_evals = {e.name: e.value for e in fake.runs[2][1][0][2]}
+    assert llm_evals["valid_plan"] == 1.0 and llm_evals["validator_attempts"] == 1.0
+    assert llm_evals["zero_bike_min_saved_vs_none"] > 0
+    assert {s["name"] for s in fake.scores} >= {"eval_zero_bike_min", "eval_valid_plan"}
+    assert all(s["trace_id"] == "t" * 32 for s in fake.scores)
