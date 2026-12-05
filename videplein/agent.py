@@ -26,7 +26,7 @@ import pandas as pd
 from . import config as C
 from . import forecast as F
 from . import planner, risk
-from .store import Grid, Store
+from .store import Grid, Store, history_sql
 from .tracing import Tracer, require
 
 BUDGET = C.TRUCKS * C.STOPS_PER_TRUCK
@@ -319,11 +319,13 @@ class Snapshot:
     fc: F.BatchForecast | None
     risk: pd.DataFrame
     candidates: list[dict]
+    sql: list[dict] | None = None  # [{"label", "sql"}]: the queries that produced `risk`
 
     @classmethod
-    def from_risk(cls, origin: pd.Timestamp, risk_df: pd.DataFrame) -> "Snapshot":
-        """Rebuild from a saved risk table (the dashboard replays the backtest's forecasts)."""
-        return cls(origin, None, None, risk_df, planner.candidates(risk_df))
+    def from_risk(cls, origin: pd.Timestamp, risk_df: pd.DataFrame, sql: list[dict] | None = None) -> "Snapshot":
+        """Rebuild from a saved risk table (the dashboard replays the backtest's forecasts).
+        `sql` is what produced it, usually `Store.replay_sql`; it reaches the trace and the result."""
+        return cls(origin, None, None, risk_df, planner.candidates(risk_df), sql)
 
 
 def snapshot(grid: Grid, stations: pd.DataFrame, origin: pd.Timestamp) -> Snapshot:
@@ -383,11 +385,17 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
         if C.PUBLIC_TRACES:
             tracer.make_public()
         with tracer.observe("agent", "forecast-agent") as fa:
+            sql = list(snap.sql or []) if snap is not None else []
             if snap is None:
                 with tracer.observe("tool", "clickhouse.status_15m") as obs:
-                    grid = grid if grid is not None else store.matrix()
+                    if grid is None:
+                        grid = store.matrix()
+                        sql.append({"label": "Station x slot matrix (Store.matrix)", "sql": store.last_matrix_sql})
                     stations = store.stations()
                     obs.update(output={"stations": int(len(grid.station_ids)), "slots": int(len(grid.index))})
+                if len(grid.index):
+                    sql.append({"label": "History cut at the origin (the rows Store.history reads, ts < origin)",
+                                "sql": history_sql(origin, grid.station_ids, grid.index[0])})
             with tracer.observe("tool", "timestral.forecast", input={"model": C.MODEL_ID, "horizon_min": C.HORIZON * 15,
                                                                       "context_days": C.CONTEXT_DAYS,
                                                                       "cached": snap is not None}) as obs:
@@ -400,7 +408,11 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
             with tracer.observe("tool", "planner.candidates") as obs:
                 cands = snap.candidates
                 obs.update(output={"candidates": len(cands)})
-            fa.update(output={"stations_forecast": int(len(snap.risk)), "candidates": len(cands)})
+            provenance = {"sql": sql, "timestral": F.call_params(len(snap.risk), None if snap.fc is None else snap.fc.levels),
+                          "scale": store.scale()}
+            fa.update(input={"origin": str(origin), "sql": sql},
+                      output={"stations_forecast": int(len(snap.risk)), "candidates": len(cands),
+                              "timestral": provenance["timestral"], "scale": provenance["scale"]})
 
         when = f"Time: {origin.tz_convert(C.TZ):%A %d %B %H:%M} (Paris).\n"
         with tracer.observe("agent", "orchestrator") as orch:
@@ -469,7 +481,7 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
 
         known = [c for c in costs if c is not None]
         run_cost = round(sum(known), 6) if known and len(known) == len(costs) else None
-        agents = {"forecast_agent": {"model": C.MODEL_ID, "candidates": len(cands)},
+        agents = {"forecast_agent": {"model": C.MODEL_ID, "candidates": len(cands), **provenance},
                   "orchestrator": plan, "critic": review}
         versus = vs_greedy(proposal["moves"] if proposal else [], baseline, cands)
         trace_id = tracer.trace_id()

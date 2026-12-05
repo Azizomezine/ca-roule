@@ -248,3 +248,34 @@ def test_import_results_fills_tables_once(store, tmp_path):
                                   .reset_index(drop=True))
     store.write_risk("20261205T030000Z-dddddd", "holdout", replay_frame(origin).assign(p_empty_60=0.25))
     assert (store.risk_at(origin).p_empty_60 == 0.25).all()  # a real run outranks the import
+
+
+# --- SQL shown to the judges is the SQL that ran ------------------------------------------
+
+
+def test_replay_sql_is_the_executed_sql_and_scale_counts_rows():
+    s = Store(None)
+    try:
+        load_status(s, status_rows(20))
+        o = pd.Timestamp("2026-11-20 05:00", tz="Europe/Paris")  # 04:00 UTC, slot 16
+        s.write_risk("20261205T000000Z-aaaaaa", "holdout", replay_frame(o))
+        shown = s.replay_sql(o, "20261205T000000Z-aaaaaa", [1, 2, 4])
+        assert [q["label"].split(" (")[0] for q in shown] == ["Risk table read now",
+                                                               "History the backtest forecast from"]
+        risk_sql, hist_sql = shown[0]["sql"], shown[1]["sql"]
+        assert "FROM vp.risk_60" in risk_sql and "20261205T000000Z-aaaaaa" in risk_sql
+        assert len(s.df(risk_sql)) == len(s.risk_at(o, run_id="20261205T000000Z-aaaaaa")) == 3
+        assert "ts < toDateTime(" in hist_sql and "station_id IN (1, 2, 4)" in hist_sql
+        rows = s.df(hist_sql)
+        assert len(rows) and (pd.to_datetime(rows.ts, utc=True) < o.tz_convert("UTC")).all()
+        assert not (rows.bikes == SENTINEL).any()
+        grid = s.matrix()
+        assert "FROM vp.status_15m" in s.last_matrix_sql
+        assert len(s.df(s.last_matrix_sql)) == int((~np.isnan(grid.bikes)).sum())
+        sc = s.scale()  # in-memory chDB sessions share tables across tests: compare with direct counts
+        assert sc["status_15m_rows"] == len(status_rows(20)) and sc["stations_reporting"] == 4
+        assert sc["risk_rows"] == int(s.df("SELECT count() AS n FROM vp.risk_60").n[0]) >= 3
+        assert sc["forecast_step_rows"] == int(s.df("SELECT count() AS n FROM vp.forecast_steps").n[0])
+        assert sc["stored_forecast_origins"] >= 1
+    finally:
+        s.close()

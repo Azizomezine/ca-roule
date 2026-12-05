@@ -103,3 +103,15 @@ def seasonal_naive(context: np.ndarray, horizon: int, season: int) -> np.ndarray
             j -= season
         out[:, k] = col
     return out
+
+
+def call_params(n_series: int, levels: np.ndarray | None = None) -> dict:
+    """The arguments of the `timestral()` call that made a forecast, for traces and the dashboard.
+    `levels` are the quantile levels the model returned; without them (a replay of stored
+    forecasts) the stored ones are listed: q10, q50 and q90 per step in vp.forecast_steps."""
+    return {"model": C.MODEL_ID, "revision": C.MODEL_REVISION,
+            "context_steps": C.CONTEXT, "context_days": C.CONTEXT_DAYS,
+            "horizon_steps": C.HORIZON, "horizon_min": C.HORIZON * 15,
+            "quantiles": [float(x) for x in levels] if levels is not None else [0.1, 0.5, 0.9],
+            "quantiles_source": "model output" if levels is not None else "stored in vp.forecast_steps",
+            "series": int(n_series), "covariates": False}
