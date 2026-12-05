@@ -1,42 +1,86 @@
-"""Vide/Plein dashboard.
+"""Vide/Plein dashboard (design/SPEC.md, round 5).
 
     uv run streamlit run app.py
 
-Replays the held-out week (results/replay.parquet from the backtest): pick a moment,
-see which stations Timestral says will run empty, ask the agent for truck moves,
-approve or reject them as the dispatcher, then reveal what really happened and what
-the moves would have changed.
+Replay last week (default): one frozen backtest run, reveal what happened step by step.
+Plan and approve: a fresh agent run for the replayed moment, approved or rejected by a named
+dispatcher. Evaluation: the frozen backtest and the three-arm agent evaluation. Live now:
+Timestral on the current Paris feed. Action log: every proposal and decision.
 """
 
 from __future__ import annotations
 
 import json
-import os
 
+import httpx
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import pydeck as pdk
 import streamlit as st
 
-from videplein import agent, approval, risk, simulate, tracing
+from videplein import agent, approval, live, planner, risk, simulate, tracing
 from videplein import config as C
 from videplein.store import Store
 
 st.set_page_config(page_title="Vide/Plein", page_icon="🚲", layout="wide")
-BASEMAP = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
-PARIS = pdk.ViewState(latitude=48.8606, longitude=2.3456, zoom=11.3, pitch=0)
-OURS, BASE, BASE_LIGHT = "#e63946", "#8d99ae", "#c9ced6"
-PAIR_COLOURS = ("#e63946", "#1d6fd6", "#2a9d8f", "#f4a261")
-DEFAULT_MOMENT = pd.Timestamp("2026-11-30 07:00", tz=C.TZ)  # a weekday morning rush
 
+FROZEN = "20261205T045046Z-663b8c"  # results/backtest.json run_id
+DEFAULT_MOMENT = pd.Timestamp("2026-11-30 07:00", tz=C.TZ)
+VIDE, PLEIN, ACTION, INK = "#d6393a", "#1f6fd1", "#1b3a6b", "#15171c"
+LO0, LO1, LA0, LA1 = 2.212, 2.488, 48.802, 48.913
+STEPS = {0: "Forecast", 2: "+30 min", 4: "+60 min, result", 8: "+2 h"}
+TABS = ["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"]
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap');
+html, body, [class*="css"], .stMarkdown, button, input, select { font-family: 'Archivo', sans-serif; }
+.stApp { background: #e9ecf0; }
+.block-container { padding-top: 2.6rem; max-width: 1400px; }
+.vp-top { display:flex; align-items:center; gap:10px; justify-content:space-between; margin-bottom:-6px; }
+.vp-brand { font-weight:800; font-size:21px; color:#15171c; }
+.chip { display:inline-block; padding:3px 11px; border-radius:999px; border:1px solid #c9ced6; background:#fff;
+        font-size:13px; font-weight:600; margin-left:6px; color:#15171c; }
+.chip.warn { background:#fff4d6; color:#6b4a00; border-color:#e6c76a; }
+.chip.ok { color:#1d6b35; }
+@media (max-width: 1360px) { .chip.wide { display:none; } }
+.lead { font-size:26px; font-weight:700; line-height:1.25; color:#15171c; margin:2px 0 4px 0; }
+.sub { color:#4a505c; font-size:15px; margin-bottom:6px; }
+.prov { border-left:4px solid #e0b84a; background:#fff; padding:8px 12px; font-size:13.5px; color:#2a2e36; }
+.card { background:#fff; border:1px solid #d9dde3; border-radius:8px; padding:12px 14px; margin-bottom:8px; }
+.stamp { display:inline-block; border:2px solid #15171c; border-radius:4px; padding:1px 8px; font-size:12px;
+         font-weight:800; letter-spacing:.06em; text-transform:uppercase; margin-left:6px; }
+.stamp.ok { color:#1d6b35; border-color:#1d6b35; } .stamp.bad { color:#b3261e; border-color:#b3261e; }
+.tag { display:inline-block; background:#fff4d6; color:#6b4a00; border:1px dashed #c99a2e; font-size:11.5px;
+       font-weight:700; padding:0 6px; text-transform:uppercase; letter-spacing:.04em; }
+.sq { display:inline-block; background:#15171c; color:#fff; font-weight:700; font-size:12px; border-radius:3px;
+      padding:1px 5px; margin-right:6px; }
+.receipt-ok { background:#e8f5ec; border:1px solid #9fd0ae; border-radius:6px; padding:10px 12px; color:#173d23; }
+.receipt-bad { background:#fdecec; border:1px solid #eaa6a6; border-radius:6px; padding:10px 12px; color:#5c1414; }
+.big { font-size:34px; font-weight:800; color:#15171c; }
+.late { color:#b3261e; font-weight:700; }
+.att { font-size:14px; margin:3px 0; } .muted { color:#5f6673; font-size:13px; }
+.clamp { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; font-style:italic; }
+.verdict { background:#fff; border:1px solid #d9dde3; border-radius:8px; padding:12px 14px; height:100%; font-size:14px; }
+.pill { display:inline-block; background:#fff4d6; color:#6b4a00; border-radius:999px; padding:1px 10px; font-weight:700; font-size:12.5px; }
+</style>
+""", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------- data ---------------
 
 @st.cache_resource
 def store() -> Store:
     s = Store(C.DB_PATH)
-    if s.df("SELECT count() AS n FROM vp.status_15m").n[0] == 0:
-        s.load()
+    if s.df("SELECT count() AS n FROM vp.risk_60 WHERE run_id = '" + FROZEN + "'").n[0] == 0:
+        s.import_results()
     return s
+
+
+@st.cache_resource
+def tracer() -> tracing.Tracer:
+    return tracing.from_env()
 
 
 @st.cache_resource
@@ -46,250 +90,1002 @@ def grid_and_stations():
 
 
 @st.cache_data
-def replay_rows() -> pd.DataFrame | None:
-    p = C.RESULTS / "replay.parquet"
-    return pd.read_parquet(p) if p.exists() else None
+def backtest() -> dict:
+    return json.loads((C.RESULTS / "backtest.json").read_text())
 
 
 @st.cache_data
-def backtest_summary() -> dict | None:
-    p = C.RESULTS / "backtest.json"
-    return json.loads(p.read_text()) if p.exists() else None
+def agent_eval() -> tuple[dict, pd.DataFrame]:
+    return json.loads((C.RESULTS / "agent_eval.json").read_text()), pd.read_parquet(C.RESULTS / "agent_eval.parquet")
 
 
-def colours(df: pd.DataFrame, reveal: bool) -> list[list[int]]:
+@st.cache_data
+def calibration() -> dict:
+    return json.loads((C.RESULTS / "calibration.json").read_text())
+
+
+@st.cache_data
+def paris_outlines() -> list[dict]:
+    text = (C.ROOT / "design" / "paris.js").read_text()
+    return json.loads(text[text.index("["): text.rindex("]") + 1])
+
+
+@st.cache_data
+def origins() -> list[pd.Timestamp]:
+    return store().origins("holdout", run_id=FROZEN)
+
+
+@st.cache_data
+def risk_at(origin: pd.Timestamp) -> pd.DataFrame:
+    return store().risk_at(origin, run_id=FROZEN)
+
+
+@st.cache_data
+def band(origin: pd.Timestamp, ids: tuple) -> pd.DataFrame:
+    return store().band(origin, list(ids), run_id=FROZEN)
+
+
+def per_origin(origin: pd.Timestamp) -> dict:
+    return next(p for p in backtest()["per_origin"] if pd.Timestamp(p["origin"]) == origin)
+
+
+def square(lat, lon) -> str:
+    c = int((lon - LO0) / (LO1 - LO0) * 8)
+    r = int((LA1 - lat) / (LA1 - LA0) * 6)
+    return f"{'ABCDEFGH'[min(max(c, 0), 7)]}{min(max(r, 0), 5) + 1}"
+
+
+def hm(t: pd.Timestamp) -> str:
+    return pd.Timestamp(t).tz_convert(C.TZ).strftime("%H:%M")
+
+
+def moment(t: pd.Timestamp) -> str:
+    return pd.Timestamp(t).tz_convert(C.TZ).strftime("%a %-d %b, %H:%M")
+
+
+def model_label(name: str | None) -> str:
+    name = name or ""
+    if name.startswith("mistral"):
+        return "Mistral Large 4"
+    if name.startswith("openai:"):
+        return f"OpenAI {name.split(':', 1)[1]} (stand-in for Mistral Large 4)"
+    if name in ("stub-greedy", "greedy rule"):
+        return "greedy rule, no model"
+    return name
+
+
+# ---------------------------------------------------------------- map ----------------
+
+def base_layers() -> list[pdk.Layer]:
+    arr = pd.DataFrame({"path": [a["p"] for a in paris_outlines()]})
+    lines = []
+    for k in range(9):
+        lo = LO0 + (LO1 - LO0) * k / 8
+        lines.append([[lo, LA0], [lo, LA1]])
+    for k in range(7):
+        la = LA1 - (LA1 - LA0) * k / 6
+        lines.append([[LO0, la], [LO1, la]])
+    labels = [{"t": "ABCDEFGH"[k], "pos": [LO0 + (LO1 - LO0) * (k + .5) / 8, LA1 + .004]} for k in range(8)]
+    labels += [{"t": str(k + 1), "pos": [LO0 - .006, LA1 - (LA1 - LA0) * (k + .5) / 6]} for k in range(6)]
+    return [
+        pdk.Layer("PolygonLayer", [{"poly": [[LO0 - .02, LA0 - .012], [LO1 + .02, LA0 - .012], [LO1 + .02, LA1 + .012],
+                                             [LO0 - .02, LA1 + .012]]}], get_polygon="poly",
+                  get_fill_color=[240, 242, 245], stroked=False),
+        pdk.Layer("PolygonLayer", [{"poly": [[LO0, LA0], [LO1, LA0], [LO1, LA1], [LO0, LA1]]}], get_polygon="poly",
+                  get_fill_color=[255, 255, 255], stroked=False),
+        pdk.Layer("PathLayer", pd.DataFrame({"path": lines}), get_path="path", get_color=[220, 224, 230],
+                  width_min_pixels=1),
+        pdk.Layer("PathLayer", arr, get_path="path", get_color=[164, 143, 201], width_min_pixels=1),
+        pdk.Layer("TextLayer", labels, get_position="pos", get_text="t", get_size=12, get_color=[95, 102, 115]),
+    ]
+
+
+def marks(df: pd.DataFrame, calm: bool) -> list[pdk.Layer]:
+    """Shared marks: Vide red dot, Plein blue ring, paler for 20 to 50%, hidden below 20%."""
+    pe, pf = df.p_empty_60.to_numpy(), df.p_full_60.to_numpy()
+    d = df[["lat", "lon", "name"]].copy()
+    d["kind"] = np.where(pe >= .5, "vide", np.where(pf >= .5, "plein", np.where(pe >= .2, "vide_pale",
+                         np.where(pf >= .2, "plein_pale", "calm"))))
     out = []
-    for pe, pf, went in zip(df.p_empty_60, df.p_full_60, df.went_empty_60):
-        if reveal and went:
-            out.append([20, 20, 20, 230])
-        elif pe >= 0.3:
-            out.append([230, 57, 70, int(90 + 165 * min(pe, 1))])
-        elif pf >= 0.3:
-            out.append([29, 111, 214, int(90 + 165 * min(pf, 1))])
-        else:
-            out.append([150, 150, 150, 70])
+    v = d[d.kind == "vide"]
+    vp = d[d.kind == "vide_pale"]
+    p = d[d.kind == "plein"]
+    pp = d[d.kind == "plein_pale"]
+    out.append(pdk.Layer("ScatterplotLayer", vp, get_position="[lon, lat]", get_fill_color=[214, 57, 58, 115],
+                         get_radius=60, radius_min_pixels=2.5, pickable=True))
+    out.append(pdk.Layer("ScatterplotLayer", v, get_position="[lon, lat]", get_fill_color=[214, 57, 58, 255],
+                         get_radius=90, radius_min_pixels=4, pickable=True))
+    out.append(pdk.Layer("ScatterplotLayer", pp, get_position="[lon, lat]", filled=False, stroked=True,
+                         get_line_color=[31, 111, 209, 115], line_width_min_pixels=1.5, get_radius=60,
+                         radius_min_pixels=2.5, pickable=True))
+    out.append(pdk.Layer("ScatterplotLayer", p, get_position="[lon, lat]", filled=False, stroked=True,
+                         get_line_color=[31, 111, 209, 255], line_width_min_pixels=2, get_radius=90,
+                         radius_min_pixels=4, pickable=True))
+    if calm:
+        out.append(pdk.Layer("ScatterplotLayer", d[d.kind == "calm"], get_position="[lon, lat]",
+                             get_fill_color=[150, 150, 150, 160], get_radius=25, radius_min_pixels=1, pickable=True))
     return out
 
 
-def station_layer(df: pd.DataFrame, reveal: bool) -> pdk.Layer:
-    d = pd.DataFrame({"name": df.name, "lat": df.lat, "lon": df.lon, "bikes_now": df.bikes_now.astype(int),
-                      "color": colours(df, reveal), "radius": np.clip(df.capacity, 10, 70) * 1.4,
-                      "pe": (df.p_empty_60 * 100).round().astype(int), "q50": df.q50_60.round(1)})
-    return pdk.Layer("ScatterplotLayer", d, get_position="[lon, lat]", get_fill_color="color",
-                     get_radius="radius", pickable=True, stroked=False)
+def diamond(lat: float, lon: float) -> pdk.Layer:
+    dl, dn = .0045, .003
+    poly = [[lon, lat + dn], [lon + dl, lat], [lon, lat - dn], [lon - dl, lat]]
+    return pdk.Layer("PolygonLayer", [{"poly": poly}], get_polygon="poly", filled=False, stroked=True,
+                     get_line_color=[27, 58, 107], line_width_min_pixels=2.5)
 
 
-def flagged_layer(df: pd.DataFrame) -> pdk.Layer:
-    return pdk.Layer("ScatterplotLayer", df[["lat", "lon"]], get_position="[lon, lat]", get_radius=95, filled=False,
-                     stroked=True, get_line_color=[255, 170, 0, 255], line_width_min_pixels=2)
+def deck(layers: list, view: pdk.ViewState | None = None, height: int = 400) -> None:
+    view = view or pdk.ViewState(latitude=(LA0 + LA1) / 2, longitude=(LO0 + LO1) / 2, zoom=10.9)
+    st.pydeck_chart(pdk.Deck(layers=base_layers() + layers, initial_view_state=view, map_style=None,
+                             tooltip={"text": "{name}"}), height=height)
 
 
-def arc_layer(moves: pd.DataFrame) -> pdk.Layer:
-    cols = ["from_lat", "from_lon", "to_lat", "to_lon", "from_name", "to_name", "bikes"]
-    return pdk.Layer("ArcLayer", moves[cols], get_source_position="[from_lon, from_lat]",
-                     get_target_position="[to_lon, to_lat]", get_source_color=[29, 111, 214, 255],
-                     get_target_color=[230, 57, 70, 255], get_width=4, pickable=True)
+def map_key(items: list[tuple[str, str]], calm_key: str | None = None) -> bool:
+    glyph = {"vide": f"<span style='color:{VIDE}'>●</span>", "plein": f"<span style='color:{PLEIN}'>○</span>",
+             "pale": "<span style='color:#eca3a3'>●</span>", "alert": f"<span style='color:{VIDE};"
+             "text-shadow:0 0 0 #000'>◉</span>", "hit": "<span>◉</span>", "dot": "<span>•</span>",
+             "sel": f"<span style='color:{ACTION}'>◇</span>", "sqr": "<span>■</span>",
+             "truck": f"<span style='color:{ACTION}'>━</span>"}
+    row = " &nbsp; ".join(f"{glyph[g]} {t}" for g, t in items)
+    if calm_key is None:
+        st.markdown(f"<div class='muted'>{row}</div>", unsafe_allow_html=True)
+        return False
+    a, b = st.columns([4, 1.4])
+    a.markdown(f"<div class='muted'>{row}</div>", unsafe_allow_html=True)
+    return b.checkbox("Show stations below 20%", key=calm_key)
 
 
-TOOLTIP = {"html": "<b>{name}</b><br/>bikes now: {bikes_now}<br/>in 60 min (median): {q50}"
-                   "<br/>P(empty within 60 min): {pe}%", "style": {"fontSize": "12px"}}
+# ---------------------------------------------------------------- state --------------
 
-# --------------------------------------------------------------------------------------
+ss = st.session_state
+ss.setdefault("origin", DEFAULT_MOMENT)
+ss.setdefault("step", 0)
+ss.setdefault("plan", {})
+ss.setdefault("eval_from", None)
 
-rows = replay_rows()
-st.title("Vide/Plein")
-st.caption("Timestral forecasts every Velib' station two hours ahead. Mistral Large 4 proposes truck moves. "
-           "A dispatcher approves before anything moves.")
-if rows is None:
-    st.error("No results yet. Run `uv run python -m videplein backtest` first (about 20 minutes).")
-    st.stop()
 
-origins = sorted(rows.origin.unique())
-label = {o: pd.Timestamp(o).tz_convert(C.TZ).strftime("%a %d %b, %H:%M") for o in origins}
-with st.sidebar:
-    st.subheader("Replay the held-out week")
-    origin = st.select_slider("Moment", options=origins, value=next((o for o in origins if pd.Timestamp(o) == DEFAULT_MOMENT), origins[0]),
-                              format_func=lambda o: label[o])
-    reveal = st.toggle("Reveal what happened next", value=False,
-                       help="Black dots: stations that really hit zero bikes within the hour.")
-    st.divider()
-    _, llm_label = agent.default_llm()
-    has_langfuse = bool(os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY"))
-    st.write(("✅" if llm_label == C.LLM_MODEL else "⚠️") + " LLM: " + {
-        C.LLM_MODEL: C.LLM_MODEL, "stub-greedy": "offline stub (greedy plan)"}.get(
-        llm_label, f"{llm_label} (stand-in for Mistral)"))
-    st.write(("✅" if has_langfuse else "⚠️") + " Langfuse tracing " + ("on" if has_langfuse else "off"))
-    st.write(f"Forecast: {C.MODEL_ID.split('/')[-1]}, CPU, 14-day context")
+def review_plan(origin):
+    ss["origin"] = origin
+    ss["tab"] = "Plan and approve"
 
-o_ts = pd.Timestamp(origin).tz_convert(C.TZ)
-cur = rows[rows.origin == origin].reset_index(drop=True)
-elig = cur[cur.eligible]
-flag = elig.sort_values("p_empty_60", ascending=False).head(C.ALERT_BUDGET)
-hits = int(flag.went_empty_60.sum())
 
-k = st.columns(6)
-k[0].metric("Stations forecast", f"{len(cur):,}")
-k[1].metric("Already empty now", int((cur.bikes_now == 0).sum()))
-k[2].metric("Likely empty within 1 h", int((elig.p_empty_60 >= 0.5).sum()))
-k[3].metric("Likely full within 1 h", int(((cur.p_full_60 >= 0.5) & (cur.docks_now > 0)).sum()),
-            help="Plein: no free dock to return a bike.")
-k[4].metric("Flagged for the dispatcher", len(flag))
-k[5].metric("Flagged that really emptied", f"{hits} / {len(flag)}" if reveal else "hidden",
-            help="Revealed by the toggle in the sidebar.")
+def compare(origin):
+    ss["origin"] = origin
+    ss["eval_from"] = "plan"
+    ss["eval_pick"] = origin
+    ss["tab"] = "Evaluation"
 
-tab_map, tab_agent, tab_bt, tab_log = st.tabs(["Forecast map", "Agent and approval", "Backtest", "Action log"])
 
-with tab_map:
-    left, right = st.columns([3, 2])
-    with left:
-        st.pydeck_chart(pdk.Deck(layers=[station_layer(cur, reveal), flagged_layer(flag)], initial_view_state=PARIS,
-                                 map_style=BASEMAP, tooltip=TOOLTIP), height=560)
-        st.caption("Red: likely to run empty within the hour (darker = more likely). Blue: likely full. "
-                   "Orange ring: the 30 stations flagged for the dispatcher." +
-                   (" Black: really hit zero bikes." if reveal else ""))
+def to_tab(name):
+    ss["tab"] = name
+
+
+def pick_origin():
+    ss["origin"] = ss["origin_w"]
+    ss["step"] = 0
+    ss.pop("sel", None)
+
+
+def pick_step():
+    if ss.get("step_w") is not None:
+        ss["step"] = ss["step_w"]
+
+
+# ---------------------------------------------------------------- frame --------------
+
+llm_fn, llm_name = agent.default_llm()
+if llm_name.startswith("mistral"):
+    model_chip = "<span class='chip'>Mistral Large 4</span>"
+elif llm_name.startswith("openai:"):
+    model_chip = f"<span class='chip warn'>⚠ OpenAI {llm_name.split(':', 1)[1]}, stand-in for Mistral</span>"
+else:
+    model_chip = "<span class='chip warn'>⚠ No model key: greedy rule</span>"
+lf_chip = ("<span class='chip ok'>✓ Langfuse on</span>" if tracer().enabled
+           else "<span class='chip warn'>⚠ Langfuse off</span>")
+st.markdown(f"<div class='vp-top'><span class='vp-brand'>🔴🔵 Vide/Plein</span><span>"
+            f"<span class='chip wide'>Timestral-123M</span><span class='chip wide'>ClickHouse</span>"
+            f"{model_chip}{lf_chip}</span></div>", unsafe_allow_html=True)
+
+replay_t, plan_t, eval_t, live_t, log_t = st.tabs(TABS, default="Replay last week", on_change="rerun", key="tab")
+
+
+# ---------------------------------------------------------------- replay -------------
+
+def replay_view():
+    os_ = origins()
+    origin = ss["origin"]
+    if origin not in os_:
+        origin = ss["origin"] = DEFAULT_MOMENT if DEFAULT_MOMENT in os_ else os_[0]
+    step = ss["step"]
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([1.3, 4, 1.2], vertical_alignment="center")
+        c1.selectbox("Forecast moment", os_, index=os_.index(origin), format_func=moment, key="origin_w",
+                     on_change=pick_origin)
+        c2.segmented_control("Reveal", list(STEPS), default=step, key="step_w", on_change=pick_step,
+                             format_func=lambda k: f"{hm(origin + pd.Timedelta(minutes=15 * k))} {STEPS[k]}",
+                             label_visibility="collapsed")
+        c3.markdown(f"<div class='big' style='text-align:right'>{hm(origin + pd.Timedelta(minutes=15 * step))}"
+                    "</div>", unsafe_allow_html=True)
+
+    rt = risk_at(origin)
+    el = rt[rt.eligible].sort_values(["p_empty_60", "station_id"], ascending=[False, True])
+    flagged = el.head(C.ALERT_BUDGET).copy()
+    b = band(origin, tuple(int(i) for i in flagged.station_id))
+    first_zero = b.groupby("station_id").actual.apply(
+        lambda a: next((i + 1 for i, v in enumerate(a) if v == 0), 0))
+    flagged["first_zero"] = flagged.station_id.map(first_zero).fillna(0).astype(int)
+    flagged["sq"] = [square(la, lo) for la, lo in zip(flagged.lat, flagged.lon)]
+    po = per_origin(origin)
+    t0, t60 = hm(origin), hm(origin + pd.Timedelta(minutes=60))
+    hits_so_far = int((flagged.went_empty_60 & (flagged.first_zero > 0) & (flagged.first_zero <= step)).sum())
+    hits = int(flagged.went_empty_60.sum())
+
+    if step >= 4:
+        st.markdown(f"<div class='lead'>{hits} of 30 flagged stations ran out of bikes by {t60}. "
+                    f"{po['positives']} ran out in the scored cohort.</div>", unsafe_allow_html=True)
+        h = po["hits"]
+        st.markdown(f"<div class='sub'>Picking the 30 with the fewest bikes caught {h['persistence']}; same time "
+                    f"last week, {h['seasonal_week']}; a random 30, {h['random']}. 30 flags cannot catch all "
+                    f"{po['positives']}.</div>", unsafe_allow_html=True)
+        st.button("Review the plan for this moment", type="primary", on_click=review_plan, args=(origin,))
+    else:
+        st.markdown(f"<div class='lead'>30 stations flagged at {t0}. {hits_so_far} of 30 so far. "
+                    f"Result at {t60}.</div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='sub'>Forecast scores were fixed at {t0}. The replay ranks the backtest's scored "
+                    f"cohort, which keeps stations with bikes at {t0} and at least one reading in the next hour."
+                    "</div>", unsafe_allow_html=True)
+
+    left, right = st.columns([3, 2.2])
+    sel = ss.get("sel")
+    if sel not in set(flagged.station_id):
+        sel = int(flagged.station_id.iloc[0])
     with right:
-        st.markdown(f"**{label[origin]}**: the 30 stations most likely to run empty in the next hour")
-        show = flag[["name", "bikes_now", "q50_60", "p_empty_60", "minutes_to_empty"]].rename(columns={
-            "name": "station", "bikes_now": "bikes now", "q50_60": "median in 60 min",
-            "p_empty_60": "P(empty ≤60 min)", "minutes_to_empty": "empty in (min)"})
-        if reveal:
-            show["really emptied"] = np.where(flag.went_empty_60, "yes", "no")
-        st.dataframe(show.round(2), hide_index=True, height=520, use_container_width=True)
+        with st.container(border=True):
+            st.markdown(f"**The 30 flagged at {t0}** <span class='muted'>click a row for its forecast band</span>",
+                        unsafe_allow_html=True)
+            f4 = b[b.station_id.isin(flagged.station_id)].groupby("station_id").nth(3).set_index("station_id")
 
-with tab_agent:
-    st.markdown(f"**{label[origin]}**. The planner lists every possible move (a donor with spare bikes "
-                f"within {C.DONOR_RADIUS_M} m of a flagged station). The model only chooses among them and "
-                f"explains; a validator re-checks every number. Budget: {C.TRUCKS} trucks × "
-                f"{C.STOPS_PER_TRUCK} stops.")
-    snap = agent.Snapshot.from_risk(o_ts, cur)
-    st.caption(f"{len(snap.candidates)} candidate moves at this moment.")
-    key = f"plan-{origin}"
-    if st.button("Ask the agent for a plan", type="primary"):
-        tracer = tracing.from_env()
-        with st.spinner("Agent running…"):
-            res = agent.propose(store(), tracer, o_ts, snap=snap, allow_untraced=True)
-        st.session_state[key] = {"res": res, "tracer": tracer}
-    entry = st.session_state.get(key)
-    if entry:
-        res, tracer = entry["res"], entry["tracer"]
-        if res["status"] != "proposed":
-            st.error(f"The guardrail rejected the model's answer: {res.get('reason')}")
-        else:
-            mv = agent.moves_frame(res["moves"], cur)
-            a, b = st.columns([3, 2])
-            with a:
-                st.pydeck_chart(pdk.Deck(layers=[station_layer(cur, False), arc_layer(mv)], initial_view_state=PARIS,
-                                         map_style=BASEMAP, tooltip={"text": "{bikes} bikes: {from_name} → {to_name}"}),
-                                height=460)
-            with b:
-                st.markdown(f"**Plan `{res['id']}`** by `{res['llm_model']}`, confidence **{res['confidence']}**")
-                st.write(res["rationale"])
-                st.dataframe(mv[["bikes", "from_name", "to_name", "distance_m", "to_p_empty_60", "from_p_full_60"]].rename(columns={
-                    "from_name": "from", "to_name": "to", "distance_m": "m", "to_p_empty_60": "to P(empty)",
-                    "from_p_full_60": "from P(full)"}),
-                    hide_index=True, use_container_width=True)
-                if res.get("trace_url"):
-                    st.link_button("Open the Langfuse trace", res["trace_url"])
-                elif not res.get("traced"):
-                    st.caption("Untraced run: Langfuse keys are not set.")
+            def outcome(r):
+                if r.went_empty_60 and 0 < r.first_zero <= step:
+                    return f"✓ empty by {hm(origin + pd.Timedelta(minutes=15 * r.first_zero))}"
+                if step >= 4:
+                    return f"✓ empty by {t60}" if r.went_empty_60 else "⊗ did not"
+                return "watching"
 
-            st.divider()
-            st.markdown("**Dispatcher decision.** Nothing moves without this.")
-            status = store().status(res["id"])
-            if status == "proposed":
-                c1, c2, c3 = st.columns([2, 3, 1])
-                who = c1.text_input("Dispatcher name", key=f"who-{res['id']}")
-                typed = c2.text_input(f"Type `{approval.confirmation_phrase(res['id'])}` to approve, anything else rejects",
-                                      key=f"typed-{res['id']}")
-                if c3.button("Submit", key=f"go-{res['id']}"):
-                    try:
-                        decision = approval.decide(store(), res["id"], who, typed)
-                        tracer.score(res.get("trace_id"), "human_decision", decision, comment=f"by {who}")
-                        tracer.flush()
-                        st.rerun()
-                    except approval.ApprovalError as err:
-                        st.error(str(err))
+            table = pd.DataFrame({
+                "Sq.": flagged.sq, "Station": flagged.name,
+                t0: flagged.bikes_now.astype(int),
+                f"{t60} fcst": [f"{f4.q10.get(i, np.nan):.0f} to {f4.q90.get(i, np.nan):.0f}"
+                                for i in flagged.station_id],
+                "outcome": [outcome(r) for r in flagged.itertuples()],
+            })
+            ev = st.dataframe(table, hide_index=True, height=300, on_select="rerun", selection_mode="single-row",
+                              key=f"flagtable:{origin}", width="stretch")
+            rows = ev.selection.rows if ev and ev.selection else []
+            if rows:
+                sel = int(flagged.station_id.iloc[rows[0]])
+                ss["sel"] = sel
+        srow = flagged[flagged.station_id == sel].iloc[0]
+        with st.container(border=True):
+            st.markdown(f"<span class='sq'>{srow.sq}</span> **{srow['name']}**", unsafe_allow_html=True)
+            sb = b[b.station_id == sel].reset_index(drop=True)
+            ts = [origin] + [t + pd.Timedelta(minutes=15) for t in sb.target_ts]
+            q10 = [srow.bikes_now] + list(sb.q10)
+            q50 = [srow.bikes_now] + list(sb.q50)
+            q90 = [srow.bikes_now] + list(sb.q90)
+            act = [srow.bikes_now] + [v if k < step else None for k, v in enumerate(sb.actual)]
+            fig = go.Figure()
+            fig.add_scatter(x=ts, y=q10, line=dict(width=0), showlegend=False, hoverinfo="skip")
+            fig.add_scatter(x=ts, y=q90, fill="tonexty", fillcolor="rgba(214,57,58,.15)", line=dict(width=0),
+                            name="Forecast, 10 to 90%")
+            fig.add_scatter(x=ts, y=q50, line=dict(color=VIDE, dash="dash"), name="Forecast, median")
+            fig.add_scatter(x=ts, y=act, line=dict(color=INK, width=2.5), mode="lines+markers", name="Real bikes")
+            fig.add_hline(y=0, line_color=VIDE, annotation_text="no bikes", annotation_position="bottom right")
+            fig.add_hline(y=float(srow.capacity), line_color=PLEIN,
+                          annotation_text=f"full: no free dock ({int(srow.capacity)})")
+            fig.add_vline(x=origin + pd.Timedelta(minutes=60), line_dash="dot", line_color="#999")
+            fig.update_layout(height=240, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor="#fff",
+                              legend=dict(orientation="h", y=1.15), yaxis_title="bikes")
+            st.plotly_chart(fig, width="stretch")
+    with left:
+        with st.container(border=True):
+            calm = map_key([("vide", "Vide: 50% or more"), ("plein", "Plein: 50% or more, no free docks"),
+                            ("pale", "Paler: 20 to 50%"), ("alert", "Top-30 alert (any score)"),
+                            ("hit", "Alert, hit zero"), ("dot", "Ran out, not flagged"), ("sel", "Selected")],
+                           calm_key="calm")
+            others = rt[~rt.station_id.isin(flagged.station_id)]
+            layers = marks(others, calm)
+            hit_now = flagged.went_empty_60 & (((flagged.first_zero > 0) & (flagged.first_zero <= step)) | (step >= 4))
+            layers.append(pdk.Layer("ScatterplotLayer", flagged, get_position="[lon, lat]",
+                                    get_fill_color=[214, 57, 58, 255], stroked=True, get_line_color=[21, 23, 28],
+                                    line_width_min_pixels=1.5, get_radius=110, radius_min_pixels=5, pickable=True))
+            layers.append(pdk.Layer("ScatterplotLayer", flagged[hit_now], get_position="[lon, lat]",
+                                    get_fill_color=[21, 23, 28], get_radius=40, radius_min_pixels=2))
+            if step >= 4:
+                missed = rt[rt.eligible & rt.went_empty_60 & ~rt.station_id.isin(flagged.station_id)]
+                layers.append(pdk.Layer("ScatterplotLayer", missed, get_position="[lon, lat]",
+                                        get_fill_color=[21, 23, 28], get_radius=30, radius_min_pixels=1.5,
+                                        pickable=True))
+            layers.append(diamond(float(srow.lat), float(srow.lon)))
+            deck(layers, height=400)
+    st.caption("The cohort keeps only eligible stations, as in videplein/backtest.py: bikes at the moment and at "
+               "least one reading in the four scored 15-min slots (100 bike-positive rows set aside over the 28 "
+               "moments). Times are slot ends. Peak 15-min risk, not the probability of running out within the hour.")
+
+
+# ---------------------------------------------------------------- plan ---------------
+
+def greedy_proposal(origin: pd.Timestamp, snap: agent.Snapshot, why: str) -> dict:
+    """The greedy rule's plan as its own proposal: own id, no model, no trace, logged `proposed`."""
+    import uuid
+    cands = snap.candidates
+    prop, reason = agent.validate(json.dumps({"moves": planner.greedy(cands), "confidence": "medium",
+                                              "rationale": "Greedy rule (no language model): highest risk "
+                                                           "first, nearest donor."}), cands)
+    if prop is None:
+        raise RuntimeError(f"greedy plan failed validation: {reason}")
+    action_id = uuid.uuid4().hex[:8]
+    prop |= {"origin": str(origin), "llm_model": "greedy rule", "forecast_model": C.MODEL_ID, "attempts": 0,
+             "rejected_reasons": [], "trucks": planner.assign_trucks(prop["moves"], origin),
+             "truck_assumptions": planner.truck_assumptions(), "trace_id": None, "trace_url": None,
+             "fallback_reason": why}
+    store().log_event(action_id, "proposed", "greedy rule", prop)
+    return {"id": action_id, "status": "proposed", "traced": False, **prop}
+
+
+def ask(origin: pd.Timestamp, snap: agent.Snapshot) -> None:
+    key = str(origin)
+    with st.status(f"Asking {model_label(llm_name)} for a plan. No cancel: an in-flight call runs until it "
+                   "answers or times out (120 s).", expanded=True) as box:
+        st.write(f"ClickHouse: frozen risk table at {moment(origin)} ({len(snap.risk):,} stations)")
+        st.write(f"Planner: {len(snap.candidates)} legal moves")
+        st.write("Model call, then the validator (one retry with the reason if it refuses)")
+        try:
+            res = agent.propose(store(), tracer(), origin, snap=snap)
+            ss["plan"][key] = res
+            box.update(label=f"Plan {res['id']}: {res['status']}", state="complete", expanded=False)
+        except Exception as e:  # noqa: BLE001 - told apart below, never swallowed silently
+            if isinstance(e, httpx.TimeoutException):
+                kind = "timeout"
+            elif isinstance(e, httpx.HTTPStatusError):
+                kind = "http"
+            elif isinstance(e, httpx.HTTPError):
+                kind = "network"
             else:
-                st.info(f"Status: **{status}**")
-            dry_key = f"dry-{res['id']}"
-            if store().status(res["id"]) == "approved" and st.button("Dispatch (dry run)"):
-                st.session_state[dry_key] = approval.execute(store(), res["id"])
-                st.rerun()
-            if dry_key in st.session_state:
-                st.code(st.session_state[dry_key])
-            if store().status(res["id"]) in ("approved", "executed_dry_run", "rejected"):
-                st.divider()
-                st.markdown("**What would these moves have changed?** Same recorded two hours, with and without the plan.")
-                grid, stations = grid_and_stations()
-                hist = grid.until(o_ts)
-                sim = simulate.replay(grid, o_ts, res["moves"], risk.capacity(hist, stations))
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("Minutes with zero bikes, without", sim["empty_min_without"])
-                m2.metric("With the plan", sim["empty_min_with"],
-                          delta=sim["empty_min_with"] - sim["empty_min_without"], delta_color="inverse")
-                m3.metric("Minutes with no free dock", f"{sim['full_min_without']} → {sim['full_min_with']}",
-                          help="Plein, at the same stations: delivered bikes take docks, removed bikes free them.")
-                m4.metric("Donor minutes emptied by the plan", sim["donors_emptied_min"])
-                if res.get("trace_id") and not st.session_state.get(f"scored-{res['id']}"):
-                    st.session_state[f"scored-{res['id']}"] = True
-                    tracer.score(res["trace_id"], "empty_minutes_avoided",
-                                 float(sim["empty_min_without"] - sim["empty_min_with"]))
-                    tracer.flush()
-                row = {sid: i for i, sid in enumerate(grid.station_ids)}
-                t = pd.date_range(o_ts, periods=C.HORIZON, freq=C.STEP)
-                fig = go.Figure()
-                for m, colour in zip(res["moves"][:4], PAIR_COLOURS):
-                    i = row[m["to_id"]]
-                    fig.add_scatter(x=t, y=sim["actual"][i], name=f"{m['to_name'][:22]}: real",
-                                    mode="lines+markers", line=dict(color=colour))
-                    fig.add_scatter(x=t, y=sim["after"][i], name=f"{m['to_name'][:22]}: with plan",
-                                    line=dict(color=colour, dash="dash"))
-                fig.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), yaxis_title="bikes",
-                                  legend=dict(font=dict(size=10)))
-                st.plotly_chart(fig, use_container_width=True)
-                st.caption("Approximation: a stop shifts the station's recorded curve by the bikes delivered "
-                           "(capped at capacity; donors floored at zero). It ignores riders who would have "
-                           "taken the extra bikes.")
+                kind = "tracing" if not hasattr(e, "attempt") else "model"
+            ss["plan"][key] = {"failure": kind, "error": f"{type(e).__name__}: {e}"[:300],
+                               "attempt": getattr(e, "attempt", None),
+                               "reasons": getattr(e, "rejected_reasons", []),
+                               "status_code": getattr(getattr(e, "response", None), "status_code", None),
+                               "trace_id": getattr(e, "trace_id", None)}
+            box.update(label="The run failed", state="error", expanded=False)
 
-with tab_bt:
-    bt = backtest_summary()
-    if bt is None:
-        st.warning("results/backtest.json is missing.")
+
+def show_greedy(origin, snap, why):
+    ss["plan"][str(origin)] = greedy_proposal(origin, snap, why)
+
+
+def failure_view(origin, snap, f):
+    provider = "OpenAI" if llm_name.startswith("openai") else "Mistral"
+    st.markdown(f"<div class='card'><b>No plan</b> <span class='stamp bad'>{f['failure']}</span>",
+                unsafe_allow_html=True)
+    for i, r in enumerate(f["reasons"] or [], 1):
+        st.markdown(f"<div class='att'><b>Attempt {i}</b>: answered; validator rejected: {r}. The model was told "
+                    "why.</div>", unsafe_allow_html=True)
+    n = f["attempt"]
+    stage = f"Attempt {n}" if n else "During the model call"
+    if f["failure"] == "timeout":
+        msg = (f"{stage}: no answer from {provider} within 120 s (no HTTP status)." if n == 1 or not n
+               else f"{stage}: no answer (timeout after 120 s).")
+    elif f["failure"] == "http":
+        msg = f"{stage}: {provider} responded HTTP {f['status_code']}."
+    elif f["failure"] == "network":
+        msg = f"{stage}: no response from {provider} (network error, no HTTP status)."
+    elif f["failure"] == "tracing":
+        msg = ("Langfuse is configured but refused this run's trace; the model was not called. "
+               "Not a model failure.")
     else:
-        st.markdown(f"Held-out week **{bt['holdout'][0][:10]} to {bt['holdout'][1][:10]}**, {bt['origins']} "
-                    f"forecast moments, {bt['stations']:,} stations. Protocol written before the first run "
-                    f"(PROTOCOL.md, sha256 `{bt['protocol_sha256'][:12]}`). Every row postdates Timestral's release.")
+        msg = f"{stage}: the model call failed."
+    st.error(msg)
+    st.caption(f["error"])
+    st.markdown("</div>", unsafe_allow_html=True)
+    a, b = st.columns(2)
+    a.button("Try again (new run)", key=f"retry:{origin}", on_click=ask_cb, args=(origin,))
+    why = {"timeout": f"{provider} timed out", "http": f"{provider} returned HTTP {f['status_code']}",
+           "network": f"{provider} was unreachable", "tracing": "tracing refused the run"}.get(f["failure"],
+                                                                                                "the model failed")
+    b.button(f"Show the greedy plan for {hm(origin)}", key=f"greedy:{origin}", on_click=show_greedy,
+             args=(origin, snap, f"{why}; showing the greedy rule's plan"))
+
+
+def ask_cb(origin):
+    ss["ask_now"] = str(origin)
+
+
+def receipt_and_whatif(res, origin, risk_df):
+    ev = store().events(res["id"])
+    status = store().status(res["id"])
+    decided = ev[ev.event.isin(["approved", "rejected"])]
+    if decided.empty:
+        return status
+    d = decided.iloc[-1]
+    who = str(d.actor).removeprefix("human:")
+    when = pd.Timestamp(d.ts).tz_localize("UTC").tz_convert(C.TZ).strftime("%H:%M") if pd.Timestamp(d.ts).tzinfo \
+        is None else pd.Timestamp(d.ts).tz_convert(C.TZ).strftime("%H:%M")
+    if d.event == "rejected":
+        reason = json.loads(d.payload).get("reason", "")
+        st.markdown(f"<div class='receipt-bad'>✗ Plan <b>{res['id']}</b> rejected by <b>{who}</b> at {when}: "
+                    f"\"{reason}\". Logged as rejected; no dry run, nothing sent. A new request gets a new "
+                    "proposal id.</div>", unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div class='receipt-ok'>✓ Plan <b>{res['id']}</b> approved by <b>{who}</b> at {when}. "
+                    f"Dry run: {len(res['moves'])} moves, {res['bikes_total']} bikes written to vp.action_log. "
+                    "No truck received anything.</div>", unsafe_allow_html=True)
+        sim = whatif(res, origin)
+        touched = len({m["from_id"] for m in res["moves"]} | {m["to_id"] for m in res["moves"]})
+        st.markdown(f"**What would plan {res['id']} have changed?** <span class='muted'>simulate.replay on these "
+                    f"{len(res['moves'])} moves, {hm(origin)} to {hm(origin + pd.Timedelta(hours=2))}</span>",
+                    unsafe_allow_html=True)
+        st.markdown(f"<span class='big'>{sim['empty_min_without']:,}</span> to <span class='big'>"
+                    f"{sim['empty_min_with']:,}</span> &nbsp;<span class='muted'>no-bike station-minutes at the "
+                    f"{touched} stations it touches. Includes {sim['donors_emptied_min']} min at donors it "
+                    "emptied.</span>", unsafe_allow_html=True)
+        st.markdown(f"**Whole network, no bikes:** {sim['empty_min_all_without']:,} no action · "
+                    f"{sim['empty_min_all_with']:,} this plan. No free dock: {sim['full_min_all_without']:,} · "
+                    f"{sim['full_min_all_with']:,}. Other plans for this moment: Evaluation.")
+        arrive = [planner_arrive(t) for t in res.get("trucks") or []]
+        span = (f"; the trucks would really arrive {hm(origin + pd.Timedelta(minutes=min(a[0] for a in arrive)))}"
+                f" to {hm(origin + pd.Timedelta(minutes=max(a[1] for a in arrive)))}") if arrive else ""
+        st.markdown(f"<div class='prov'><b>Best case:</b> all moves simulated from "
+                    f"{hm(origin + pd.Timedelta(minutes=15))}{span}. Riders unchanged: it counts minutes with zero "
+                    "bikes, not trips.</div>", unsafe_allow_html=True)
+    st.button("Compare with greedy across 28 moments", key=f"cmp:{res['id']}", on_click=compare, args=(origin,))
+    return status
+
+
+def planner_arrive(t: dict) -> tuple[int, int]:
+    drops = [s for s in t["stops"] if s["action"] == "drop"]
+    return (t["leave_by_min"] + min(s["eta_min"] for s in drops), t["leave_by_min"] + max(s["eta_min"] for s in drops))
+
+
+@st.cache_data
+def _whatif(origin: pd.Timestamp, moves_json: str) -> dict:
+    grid, stations = grid_and_stations()
+    sim = simulate.replay(grid, origin, json.loads(moves_json), risk.capacity(grid.until(origin), stations))
+    return {k: v for k, v in sim.items() if k not in ("per_station", "actual", "after")}
+
+
+def whatif(res, origin):
+    return _whatif(origin, json.dumps(res["moves"], sort_keys=True, default=str))
+
+
+def plan_card(res, origin, risk_df):
+    pid = res["id"]
+    status = store().status(pid)
+    stamp = {"proposed": "<span class='stamp'>proposed</span>",
+             "approved": "<span class='stamp ok'>approved</span>",
+             "executed_dry_run": "<span class='stamp ok'>approved</span><span class='stamp'>dry run logged</span>",
+             "rejected": "<span class='stamp bad'>rejected</span>",
+             "invalid": "<span class='stamp bad'>invalid x2</span>"}.get(status, "")
+    conf = f" · confidence {res['confidence']}" if res.get("confidence") else ""
+    st.markdown(f"### Plan {pid} {stamp}", unsafe_allow_html=True)
+    st.markdown(f"<div class='muted'>by {model_label(res.get('llm_model'))}{conf}</div>", unsafe_allow_html=True)
+    if res.get("fallback_reason"):
+        st.markdown(f"<div class='prov'>{res['fallback_reason']}</div>", unsafe_allow_html=True)
+    short = (res.get("llm_model") or "").split(":")[-1]
+    reasons = res.get("rejected_reasons") or res.get("reasons") or []
+    if res.get("llm_model") == "greedy rule":
+        st.markdown("<div class='att'><b>Code only</b>: greedy rule, no model call.</div>", unsafe_allow_html=True)
+    else:
+        for i, r in enumerate(reasons, 1):
+            st.markdown(f"<div class='att'>✗ <b>Attempt {i}</b>: {short} answered; validator rejected: {r}. "
+                        "The model was told why.</div>", unsafe_allow_html=True)
+        if res["status"] == "proposed":
+            n = len(res["moves"])
+            st.markdown(f"<div class='att'>✓ <b>Attempt {res['attempts']}</b>: {short} answered; validator: {n} of "
+                        f"{n} moves legal, no receiver twice, no donor overdrawn.</div>", unsafe_allow_html=True)
+        if res.get("trace_url"):
+            st.markdown(f"<div class='muted'>One trace per run; it holds every call and every check. "
+                        f"<a href='{res['trace_url']}' target='_blank'>Langfuse trace</a> (sign-in needed)</div>",
+                        unsafe_allow_html=True)
+        elif not res.get("traced", True):
+            st.markdown("<span class='tag'>Not traced: Langfuse is off</span>", unsafe_allow_html=True)
+    if res["status"] == "invalid":
+        st.error("Rejected twice; counted as no moves.")
+        snap = agent.Snapshot.from_risk(origin, risk_df)
         a, b = st.columns(2)
-        mae = bt["mae_by_horizon_min"]
-        fig = go.Figure()
-        for n, lab, colour in (("timestral", "Timestral-123M", OURS), ("persistence", "bikes stay the same", BASE),
-                               ("seasonal_week", "same time last week", BASE_LIGHT)):
-            fig.add_scatter(x=mae["minutes"], y=mae[n], name=lab, mode="lines+markers", line=dict(color=colour))
-        fig.update_layout(height=340, xaxis_title="minutes ahead", yaxis_title="mean abs. error (bikes)",
-                          margin=dict(l=10, r=10, t=30, b=10), title="Forecast error")
-        a.plotly_chart(fig, use_container_width=True)
-        ab = bt["alert_budget"]["methods"]
-        names = {"timestral": "Timestral P(empty)", "persistence": "fewest bikes now",
-                 "seasonal_week": "emptiest last week", "random": "random"}
-        fig2 = go.Figure(go.Bar(x=[names[n] for n in names], y=[ab[n]["precision"] for n in names],
-                                text=[f"{ab[n]['hits']} hits" for n in names], textposition="outside",
-                                marker_color=[OURS, BASE, BASE_LIGHT, BASE_LIGHT]))
-        fig2.update_layout(height=340, yaxis_title="share of flagged that really emptied", yaxis_range=[0, 1],
-                           margin=dict(l=10, r=10, t=30, b=10),
-                           title=f"Top {bt['alert_budget']['k_per_origin']} flagged per moment")
-        b.plotly_chart(fig2, use_container_width=True)
-        w = bt["what_if_greedy_plan"]
-        c = st.columns(4)
-        c[0].metric("60-min error vs 'stay the same'", f"×{bt['mae60_ratio_vs_persistence']}")
-        c[1].metric("q10–q90 interval coverage", f"{bt['coverage_q10_q90']:.0%}", help="nominal 80%")
-        c[2].metric("Zero-bike minutes, greedy plan", f"{w['empty_min_without']:,} → {w['empty_min_with']:,}")
-        c[3].metric("Pass line (fixed in advance)", "passed" if bt["pass_line"]["passed"] else "not passed",
-                    help=bt["pass_line"]["rule"])
+        a.button("Ask again", key=f"again:{pid}", on_click=ask_cb, args=(origin,))
+        b.button(f"Show the greedy plan for {hm(origin)}", key=f"greedy:{pid}", on_click=show_greedy,
+                 args=(origin, snap, f"{short} plan {pid} rejected twice; showing the greedy rule's plan"))
+        return
+    for t in res.get("trucks") or []:
+        first, last = planner_arrive(t)
+        start = hm(origin + pd.Timedelta(minutes=t["leave_by_min"]))
+        line = (f"Truck {t['truck']}: {t['bikes']} bikes, starts {start} at its first donor, last drop "
+                f"{hm(origin + pd.Timedelta(minutes=last))}")
+        if t["late_min"]:
+            st.markdown(f"<div class='att late'>⚠ {line}, <b>{t['late_min']} min late</b> for a deadline</div>",
+                        unsafe_allow_html=True)
+        else:
+            st.markdown(f"<div class='att'>{line}, every drop before its deadline</div>", unsafe_allow_html=True)
+    st.markdown("<div class='muted'>The clock starts at the first donor; the depot leg is not modelled.</div>",
+                unsafe_allow_html=True)
+    if res.get("rationale"):
+        st.markdown(f"<div class='clamp' title='{res['rationale']}'>“{res['rationale']}”</div>",
+                    unsafe_allow_html=True)
 
-with tab_log:
-    ev = store().events()
-    if ev.empty:
-        st.caption("No actions yet.")
+    if status == "proposed":
+        phrase = approval.confirmation_phrase(pid)
+        c1, c2 = st.columns(2)
+        name = c1.text_input("Your name", key=f"decide:{pid}:name")
+        typed = c2.text_input(f"Type exactly: {phrase}", key=f"decide:{pid}:phrase")
+        c3, c4 = st.columns([2, 1], vertical_alignment="bottom")
+        reason = c3.text_input("Or reject, with a reason", key=f"decide:{pid}:reason")
+        a, b = st.columns(2)
+        if a.button("Approve dry run", type="primary", key=f"approve:{pid}",
+                    disabled=typed.strip() != phrase or not name.strip()):
+            approval.decide(store(), pid, name, typed)
+            approval.execute(store(), pid)
+            tracer().score(res.get("trace_id"), "human_decision", "approved", comment=f"by {name.strip()}")
+            tracer().flush()
+            st.rerun()
+        if b.button("Reject", key=f"reject:{pid}", disabled=not (name.strip() and reason.strip())):
+            approval.reject(store(), pid, name, reason)
+            tracer().score(res.get("trace_id"), "human_decision", "rejected", comment=f"by {name.strip()}")
+            tracer().flush()
+            st.rerun()
+        st.caption("Spaces at the ends are ignored; case is not. Reject always logs rejected, whatever the reason says.")
     else:
-        ev = ev.assign(ts=pd.to_datetime(ev.ts, utc=True).dt.tz_convert(C.TZ).dt.strftime("%d %b %H:%M:%S"))
-        st.dataframe(ev.rename(columns={"ts": "time (Paris)"}), hide_index=True, use_container_width=True)
+        receipt_and_whatif(res, origin, risk_df)
+
+
+def plan_view():
+    origin = ss["origin"]
+    key = str(origin)
+    risk_df = risk_at(origin)
+    snap = agent.Snapshot.from_risk(origin, risk_df)
+    if ss.pop("ask_now", None) == key and tracer().enabled and snap.candidates:
+        ask(origin, snap)
+    res = ss["plan"].get(key)
+    ok = isinstance(res, dict) and "id" in res
+    status = store().status(res["id"]) if ok else None
+    head = f"Plan for {moment(origin)}"
+    if ok and status in ("approved", "executed_dry_run"):
+        d = store().events(res["id"])
+        who = str(d[d.event == "approved"].actor.iloc[-1]).removeprefix("human:")
+        w = whatif(res, origin)
+        touched = len({m["from_id"] for m in res["moves"]} | {m["to_id"] for m in res["moves"]})
+        head = (f"Dry run of plan {res['id']} logged by {who}. Simulated no-bike minutes at the {touched} stations "
+                f"it touches: {w['empty_min_without']:,} to {w['empty_min_with']:,}.")
+    elif ok and res["status"] == "proposed":
+        head = f"Plan {res['id']}: {len(res['moves'])} moves, {res['bikes_total']} bikes, waiting for a dispatcher."
+    st.markdown(f"<div class='lead'>{head}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='sub'>{moment(origin)} (replay of the held-out week). Code found "
+                f"<b>{len(snap.candidates)} legal moves</b> (a donor with spare bikes within 1.5 km); the model may "
+                f"only pick from them. Budget: {C.TRUCKS} trucks, {C.STOPS_PER_TRUCK} moves each.</div>",
+                unsafe_allow_html=True)
+    left, right = st.columns([3, 2.4])
+    with right:
+        with st.container(border=True):
+            if not tracer().enabled:
+                st.warning("Langfuse is off: planning is disabled so every plan has a trace.")
+                st.button(f"Ask {model_label(llm_name)}", disabled=True, key="ask_off")
+                st.button("See the recorded evaluation", on_click=to_tab, args=("Evaluation",))
+            elif not snap.candidates:
+                st.markdown("### 0 legal moves")
+                st.info("No donor with spare bikes is within 1.5 km of a flagged station, so there is nothing to "
+                        "choose. The model was not called and nothing was logged.")
+            elif res is None:
+                st.markdown(f"No plan yet for {moment(origin)}. Each Ask is a new run with a new proposal id.")
+                st.button(f"Ask {'gpt-4.1 stand-in' if llm_name.startswith('openai') else model_label(llm_name)}",
+                          type="primary", on_click=ask_cb, args=(origin,), key="ask")
+            elif "failure" in res:
+                failure_view(origin, snap, res)
+            else:
+                plan_card(res, origin, risk_df)
+                if res["status"] == "proposed" and store().status(res["id"]) != "proposed":
+                    st.button("Ask again (new proposal id)", on_click=ask_cb, args=(origin,), key=f"new:{res['id']}")
+    with left:
+        with st.container(border=True):
+            map_key([("truck", "Truck move, donor (small ring) to station"), ("vide", f"Vide forecast at {hm(origin)}")])
+            layers = marks(risk_df, False)
+            view = None
+            if ok and res["status"] == "proposed":
+                mv = agent.moves_frame(res["moves"], risk_df)
+                order = {}
+                for t in res.get("trucks") or []:
+                    for s in t["stops"]:
+                        if s["action"] == "drop":
+                            order[s["move_id"]] = (t["truck"], len([x for x in order.values() if x[0] == t["truck"]]) + 1)
+                mv["truck"] = [order.get(m, (1, 0))[0] for m in mv.move_id]
+                mv["seq"] = [str(order.get(m, (1, 0))[1]) for m in mv.move_id]
+                layers.append(pdk.Layer("LineLayer", mv, get_source_position="[from_lon, from_lat]",
+                                        get_target_position="[to_lon, to_lat]", get_color=[27, 58, 107],
+                                        get_width=3))
+                layers.append(pdk.Layer("ScatterplotLayer", mv, get_position="[from_lon, from_lat]", filled=False,
+                                        stroked=True, get_line_color=[27, 58, 107], line_width_min_pixels=1.5,
+                                        get_radius=40, radius_min_pixels=3))
+                layers.append(pdk.Layer("ScatterplotLayer", mv[mv.truck == 1], get_position="[to_lon, to_lat]",
+                                        get_fill_color=[27, 58, 107], get_radius=150, radius_min_pixels=9))
+                layers.append(pdk.Layer("ScatterplotLayer", mv[mv.truck != 1], get_position="[to_lon, to_lat]",
+                                        get_fill_color=[255, 255, 255], stroked=True, get_line_color=[27, 58, 107],
+                                        line_width_min_pixels=2, get_radius=150, radius_min_pixels=9))
+                mv["col"] = [[255, 255, 255] if t == 1 else [27, 58, 107] for t in mv.truck]
+                layers.append(pdk.Layer("TextLayer", mv, get_position="[to_lon, to_lat]", get_text="seq",
+                                        get_size=12, get_color="col"))
+                lat = pd.concat([mv.from_lat, mv.to_lat]).astype(float)
+                lon = pd.concat([mv.from_lon, mv.to_lon]).astype(float)
+                span = max(lat.max() - lat.min(), (lon.max() - lon.min()) * .66) + .027
+                zoom = float(np.clip(np.log2(0.6 / span) + 8.2, 10.5, 14))
+                view = pdk.ViewState(latitude=float(lat.mean()), longitude=float(lon.mean()), zoom=zoom)
+            deck(layers, view, height=460)
+        if ok and res["status"] == "proposed" and res.get("trucks"):
+            a = res.get("truck_assumptions") or {}
+            st.markdown(f"**Truck routes** <span class='muted'>{len(res['trucks'])} trucks · "
+                        f"{a.get('speed_kmh', 15):g} km/h, roads {a.get('road_factor', 1.3):g} × straight line, "
+                        f"{a.get('stop_minutes', 5)} min a stop</span>", unsafe_allow_html=True)
+            sqs = risk_df.set_index("station_id")
+            for t in res["trucks"]:
+                late = f"{t['late_min']} min late" if t["late_min"] else "on time"
+                st.markdown(f"Truck {t['truck']}: leave by {hm(pd.Timestamp(t['leave_by']))} · {t['bikes']} bikes "
+                            f"· {t['road_km']} km · {late}")
+                pick = {s["move_id"]: s for s in t["stops"] if s["action"] == "pickup"}
+                rows = []
+                for k, s in enumerate([s for s in t["stops"] if s["action"] == "drop"], 1):
+                    p = pick.get(s["move_id"], {})
+                    fsq = square(sqs.lat.get(p.get("station_id")), sqs.lon.get(p.get("station_id"))) if p else ""
+                    tsq = square(sqs.lat.get(s["station_id"]), sqs.lon.get(s["station_id"]))
+                    rows.append({"#": k, "from (donor)": f"{fsq} {p.get('name', '')}", "to": f"{tsq} {s['name']}",
+                                 "bikes": s["bikes"],
+                                 "arrive": hm(origin + pd.Timedelta(minutes=t["leave_by_min"] + s["eta_min"])),
+                                 "due": ("not within 2 h" if s["deadline_min"] >= 120
+                                         else hm(origin + pd.Timedelta(minutes=s["deadline_min"])))})
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+# ---------------------------------------------------------------- evaluation ---------
+
+@st.cache_data
+def hit_intervals() -> dict:
+    """Per-method 95% interval of top-30 precision: 10,000 resamples of the 28 moments, seed 20261205."""
+    po = backtest()["per_origin"]
+    rng = np.random.default_rng(C.EVAL_SEED)
+    idx = rng.integers(0, len(po), size=(C.EVAL_BOOTSTRAP, len(po)))
+    out = {}
+    for m in ("timestral", "persistence", "seasonal_week", "random"):
+        h = np.array([p["hits"][m] for p in po], dtype=float)
+        s = h[idx].sum(axis=1) / (len(po) * 30)
+        out[m] = (float(np.percentile(s, 2.5)), float(np.percentile(s, 97.5)))
+    return out
+
+
+def eval_view():
+    bt = backtest()
+    ae, df = agent_eval()
+    ab = bt["alert_budget"]["methods"]
+    boot = bt["added_after_protocol"]["bootstrap"]
+    gap = boot["precision_at_30_timestral_minus_persistence"]
+    ratio = boot["mae60_ratio_timestral_over_persistence"]
+    pl = ae["paired"]["llm_minus_greedy"]
+    zb, nd = pl["zero_bike_min"], pl["no_dock_min"]
+    llm = ae["per_arm"]["llm"]
+    st.markdown(f"<div class='lead'>{ab['timestral']['hits']} of 840 Timestral alerts hit "
+                f"({ab['timestral']['precision']:.0%} vs {ab['persistence']['precision']:.0%} for "
+                "\"fewest bikes now\").</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='sub'>Held-out week, 28 moments x 30 alerts, {bt['stations']:,} stations, protocol frozen "
+                f"first (PROTOCOL.md, sha256 {bt['protocol_sha256'][:8]}). One other held-out moment (1 Dec 08:00) "
+                "ran once as a smoke test before the rules; nothing changed after it.</div>", unsafe_allow_html=True)
+    os_ = origins()
+    pick = ss.get("eval_pick") or ss["origin"]
+    if pick not in os_:
+        pick = os_[0]
+    a, b, c = st.columns([1, 1.15, 1])
+    a.markdown(f"<div class='verdict'><b>Forecast: pass line met</b><br>Top-30 hit rate gap "
+               f"<b>+{gap['point'] * 100:.1f} points</b>, 95% CI {gap['ci95'][0] * 100:.1f} to "
+               f"{gap['ci95'][1] * 100:.1f}. 60-min error ratio <b>{ratio['point']:.3f}</b>, CI "
+               f"{ratio['ci95'][0]:.3f} to {ratio['ci95'][1]:.3f} vs \"bikes stay the same\". Only Vide is scored; "
+               "Plein is not in the backtest.</div>", unsafe_allow_html=True)
+    b.markdown(f"<div class='verdict'><span class='pill'>Agent: mixed, worse on empty stations</span><br>Against "
+               f"greedy, gpt-4.1 (stand-in) was worse on no-bike minutes, <b>{zb['mean_per_origin']:+.1f}</b> "
+               f"station-minutes per moment (95% CI {zb['ci95'][0]} to {zb['ci95'][1]}), and better on no-free-dock "
+               f"minutes, <b>{nd['mean_per_origin']:+.1f}</b> (95% CI {nd['ci95'][0]} to {nd['ci95'][1]}). "
+               f"{llm['counted_as_none']} of 28 plans stayed invalid after one retry and counted as no moves.</div>",
+               unsafe_allow_html=True)
+    rows = df[df.origin == pick].set_index("arm")
+    h = per_origin(pick)["hits"]
+    inv = " (gpt-4.1 invalid after retry, counted as no moves)" if rows.loc["llm", "status"] == "invalid" else ""
+    src = " · opened from the plan receipt" if ss.get("eval_from") == "plan" else ""
+    c.markdown(f"<div class='verdict'><b>{moment(pick)}</b><span class='muted'>{src}</span><br>Alerts hit: "
+               f"Timestral {h['timestral']}, fewest bikes {h['persistence']}, random {h['random']} of 30.<br>"
+               f"Network no-bike minutes: no action {rows.loc['none', 'zero_bike_min']:,} / greedy "
+               f"{rows.loc['greedy', 'zero_bike_min']:,} / gpt-4.1 {rows.loc['llm', 'zero_bike_min']:,}{inv}.</div>",
+               unsafe_allow_html=True)
+
+    st.write("")
+    g1, g2 = st.columns(2)
+    names = {"timestral": "Timestral peak risk", "persistence": "fewest bikes now",
+             "seasonal_week": "emptiest last week", "random": "random"}
+    ci = hit_intervals()
+    ms = list(names)[::-1]
+    fig = go.Figure(go.Bar(
+        y=[names[m] for m in ms], x=[ab[m]["precision"] for m in ms], orientation="h",
+        marker_color=[VIDE if m == "timestral" else "#9aa3b2" for m in ms],
+        text=[f"{ab[m]['hits']} · {ab[m]['precision']:.0%}" for m in ms], textposition="outside",
+        error_x=dict(type="data", symmetric=False, array=[ci[m][1] - ab[m]["precision"] for m in ms],
+                     arrayminus=[ab[m]["precision"] - ci[m][0] for m in ms], thickness=1.6, width=6, color=INK)))
+    fig.update_layout(title="Top-30 alerts that ran out within the hour", height=300, xaxis_range=[0, .75],
+                      margin=dict(l=10, r=10, t=40, b=10), plot_bgcolor="#fff", xaxis_tickformat=".0%")
+    g1.plotly_chart(fig, width="stretch")
+    g1.caption(f"{ab['timestral']['recall']:.0%} of {bt['alert_budget']['positives']:,} run-outs caught. Whiskers: "
+               "95% interval, 10,000 resamples of the 28 moments, seed 20261205.")
+    mae = bt["mae_by_horizon_min"]
+    fig = go.Figure()
+    for n, lab, dash, col in (("timestral", "Timestral-123M", "solid", VIDE), ("persistence", "bikes stay the same",
+                              "dash", INK), ("seasonal_week", "same time last week", "dot", "#9aa3b2")):
+        fig.add_scatter(x=mae["minutes"], y=mae[n], name=lab, line=dict(color=col, dash=dash))
+    fig.add_annotation(x=60, y=mae["timestral"][3], text=f"{mae['timestral'][3]:.2f} vs {mae['persistence'][3]:.2f} "
+                       "bikes", showarrow=True, ay=-40)
+    fig.update_layout(title="Forecast error by horizon (mean abs. error, bikes)", height=300,
+                      margin=dict(l=10, r=10, t=40, b=10), plot_bgcolor="#fff", xaxis_title="minutes ahead",
+                      legend=dict(orientation="h", y=-0.25))
+    g2.plotly_chart(fig, width="stretch")
+
+    g3, g4 = st.columns(2)
+    cal = calibration()["test"]
+    fig = go.Figure()
+    fig.add_scatter(x=[0, 1], y=[0, 1], line=dict(color="#bbb", dash="dot"), showlegend=False)
+    for kind, col, filled in (("raw", VIDE, True), ("isotonic", "#777", False)):
+        bins = [x for x in cal[kind]["bins"] if x["n"] >= 30]
+        fig.add_scatter(x=[x["mean_pred"] for x in bins], y=[x["observed"] for x in bins], mode="markers+lines",
+                        name="raw peak score" if kind == "raw" else "calibrated (isotonic)",
+                        marker=dict(color=col if filled else "#fff", line=dict(color=col, width=2), size=9),
+                        line=dict(color=col, width=1))
+    fig.add_annotation(x=.2457, y=.3848, text="said 25%, 38% ran out", showarrow=True, ax=40, ay=-30)
+    fig.update_layout(title=f"Raw scores understated run-out risk (mean {cal['raw']['mean_pred']:.1%} vs "
+                      f"{cal['positive_rate']:.1%} observed)", height=320, margin=dict(l=10, r=10, t=40, b=10),
+                      plot_bgcolor="#fff", xaxis_title="Peak 15-min score (raw) or calibrated probability",
+                      yaxis_title="Observed run-out within the hour", legend=dict(orientation="h", y=-0.3))
+    g3.plotly_chart(fig, width="stretch")
+    g3.caption(f"ECE {cal['raw']['ece']:.4f} to {cal['isotonic']['ece']:.4f}; q10 to q90 coverage "
+               f"{bt['coverage_q10_q90']:.0%}.")
+    pairs = [("greedy_minus_none", "greedy minus none"), ("llm_minus_none", "gpt-4.1 minus none"),
+             ("llm_minus_greedy", "gpt-4.1 minus greedy")]
+    from plotly.subplots import make_subplots
+    fig = make_subplots(rows=1, cols=2, subplot_titles=("No-bike minutes", "No-free-dock minutes"),
+                        shared_yaxes=True)
+    for col, metric in ((1, "zero_bike_min"), (2, "no_dock_min")):
+        p = [ae["paired"][k][metric] for k, _ in pairs]
+        fig.add_scatter(x=[q["mean_per_origin"] for q in p], y=[lab for _, lab in pairs], mode="markers+text",
+                        text=[f"{q['mean_per_origin']:+.1f} ({q['ci95'][0]:+.1f} to {q['ci95'][1]:+.1f})" for q in p],
+                        textposition="top center", marker=dict(color=INK, size=8), showlegend=False,
+                        error_x=dict(type="data", symmetric=False,
+                                     array=[q["ci95"][1] - q["mean_per_origin"] for q in p],
+                                     arrayminus=[q["mean_per_origin"] - q["ci95"][0] for q in p],
+                                     thickness=1.6, width=6, color=INK), row=1, col=col)
+        fig.add_vline(x=0, line_color="#999", row=1, col=col)
+    fig.update_layout(title="Paired differences per moment, station-minutes (95% CI)", height=320,
+                      margin=dict(l=10, r=10, t=60, b=10), plot_bgcolor="#fff")
+    g4.plotly_chart(fig, width="stretch")
+    pa = ae["per_arm"]
+    g4.caption(f"Network station-minutes with no bikes: none {pa['none']['zero_bike_min']:,} / greedy "
+               f"{pa['greedy']['zero_bike_min']:,} / gpt-4.1 {pa['llm']['zero_bike_min']:,}. gpt-4.1 is a stand-in "
+               f"for Mistral; {llm['counted_as_none']} invalid plans counted as no moves; the retry fixed "
+               f"{llm['fixed_by_retry']} of {llm['retries']}. {ae['replay_caveat']}")
+
+    st.markdown("#### Per-moment inspector (recorded gpt-4.1 cases, read-only)")
+    lab = {o: moment(o) + (" · gpt-4.1 invalid" if df[(df.origin == o) & (df.arm == "llm")].status.iloc[0] == "invalid"
+                           else "") for o in os_}
+    chosen = st.selectbox("Moment", os_, index=os_.index(pick), format_func=lambda o: lab[o], key="eval_sel")
+    if chosen != pick:
+        ss["eval_pick"] = chosen
+        st.rerun()
+    r = rows.loc["llm"]
+    reasons = json.loads(r.rejected_reasons) if isinstance(r.rejected_reasons, str) else []
+    if r.status == "invalid" and isinstance(r.reason, str) and r.reason not in reasons:
+        reasons = reasons + [r.reason]
+    for i, x in enumerate(reasons, 1):
+        st.markdown(f"<div class='att'>✗ <b>Attempt {i}</b>: gpt-4.1 answered; validator rejected: {x}.</div>",
+                    unsafe_allow_html=True)
+    if r.status == "proposed":
+        st.markdown(f"<div class='att'>✓ <b>Attempt {r.attempts}</b>: {r.moves} moves, {r.bikes} bikes, confidence "
+                    f"{r.confidence}. Touched stations {r.touched_zero_bike_min_without} to "
+                    f"{r.touched_zero_bike_min_with} no-bike minutes.</div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='clamp'>“{r.rationale}”</div>", unsafe_allow_html=True)
+        st.dataframe(pd.DataFrame(json.loads(r.moves_json))[["bikes", "from_name", "to_name", "distance_m"]],
+                     hide_index=True, width="stretch")
+    else:
+        st.error("Rejected twice; counted as no moves.")
+    if isinstance(r.trace_url, str) and r.trace_url:
+        st.markdown(f"[Langfuse trace]({r.trace_url}) (sign-in needed)")
+    st.caption("Recorded evaluation answers have no Approve or Reject and never enter the action log.")
+
+
+# ---------------------------------------------------------------- live ---------------
+
+@st.cache_data(ttl=600)
+def live_forecast(slot: str) -> pd.DataFrame:  # the 15-min slot is the cache key
+    return live.forecast_now()
+
+
+def live_refresh():
+    live_forecast.clear()
+    ss["live_go"] = True
+    ss["live_example"] = False
+
+
+def live_view():
+    now = pd.Timestamp.now(tz=C.TZ)
+    if ss.get("live_example"):
+        live_example(now)
+        return
+    if not ss.get("live_go"):
+        st.markdown("<div class='lead'>No current live forecast in this session.</div>", unsafe_allow_html=True)
+        st.markdown("<div class='sub'>Refresh runs Timestral on CPU over the current Paris feed (about 40 s). "
+                    "Old data is never shown under a Live label.</div>", unsafe_allow_html=True)
+        live_buttons()
+        return
+    try:
+        with st.status("Forecasting 1,290 stations on CPU, about 40 s", expanded=False) as box:
+            st.write("Feed: Velib' GBFS, then Paris open data")
+            st.write("ClickHouse: 14 days of history")
+            st.write("Timestral-123M: 2 h ahead")
+            rt = live_forecast(str(now.floor("15min")))
+            box.update(label="Live forecast ready", state="complete")
+    except live.FeedUnavailable as e:
+        st.error("**Feed unavailable.** " + "; ".join(f"{s}: {o}" for s, o in e.attempts))
+        live_buttons(try_again=True)
+        return
+    meta = rt.attrs.get("live", {})
+    origin = pd.Timestamp(meta.get("origin") or rt.origin.iloc[0])
+    end = origin + pd.Timedelta(minutes=60)
+    if now > end:
+        st.markdown(f"<div class='lead'>The last forecast expired at {hm(end)}. No current flags.</div>",
+                    unsafe_allow_html=True)
+        live_buttons()
+        return
+    live_body(rt, meta, now, label="")
+
+
+def live_buttons(try_again=False):
+    a, b, c = st.columns(3)
+    a.button("Try again" if try_again else "Refresh the live forecast", type="primary", on_click=live_refresh)
+    b.button("Watch last week's replay", on_click=to_tab, args=("Replay last week",))
+    c.button("Show the recorded example (05:04)", on_click=lambda: ss.update(live_example=True))
+
+
+@st.cache_data
+def recorded_live() -> tuple[dict, pd.DataFrame]:
+    text = (C.ROOT / "design" / "data.js").read_text()
+    data = json.loads(text[text.index("{"): text.rindex("}") + 1])
+    blk = data["live"]
+    pts = pd.DataFrame(blk["points"])
+    return blk["meta"], pts
+
+
+def live_example(now):
+    meta, pts = recorded_live()
+    st.markdown("<span class='tag'>recorded example, 5 Dec 05:04, not live</span>", unsafe_allow_html=True)
+    cols = {"id": "station_id", "n": "name", "la": "lat", "lo": "lon", "b": "bikes_now", "d": "docks_now",
+            "cap": "capacity", "pe": "p_empty_60", "pf": "p_full_60", "q10": "q10_60", "q90": "q90_60"}
+    rt = pts.rename(columns={k: v for k, v in cols.items() if k in pts.columns})
+    if not {"bikes_now", "p_empty_60"} <= set(rt.columns):
+        st.json(meta)
+        st.button("Back", on_click=lambda: ss.update(live_example=False))
+        return
+    live_body(rt, meta, now, label="recorded")
+    st.button("Back to live", on_click=lambda: ss.update(live_example=False))
+
+
+def live_body(rt, meta, now, label):
+    origin = pd.Timestamp(meta["origin"])
+    end = origin + pd.Timedelta(minutes=60)
+    new_v = rt[(rt.bikes_now > 0) & (rt.p_empty_60 >= .5)].sort_values("p_empty_60", ascending=False)
+    new_p = rt[(rt.docks_now > 0) & (rt.p_full_60 >= .5)].sort_values("p_full_60", ascending=False)
+    empty = int((rt.bikes_now == 0).sum())
+    cap = rt.capacity if "capacity" in rt else rt.bikes_now + rt.docks_now
+    full = int(((rt.docks_now == 0) & (rt.bikes_now >= cap)).sum())
+    fault = int(((rt.docks_now == 0) & (rt.bikes_now < cap)).sum())
+    l, r = st.columns([3, 2])
+    with l:
+        st.markdown(f"<div class='lead'>New flags at the 50% peak-slot cutoff, {hm(origin)} to {hm(end)}</div>",
+                    unsafe_allow_html=True)
+        st.markdown(f"<span class='big' style='color:{VIDE}'>{len(new_v)}</span> stations likely to run out of bikes"
+                    f" &nbsp; <span class='big' style='color:{PLEIN}'>{len(new_p)}</span> likely to run out of free "
+                    "docks", unsafe_allow_html=True)
+        if not len(new_v) and not len(new_p):
+            st.markdown(f"**No new flags at the 50% peak-slot cutoff before {hm(end)}.**")
+        st.markdown(f"<div class='sub'>At snapshot {hm(pd.Timestamp(meta['as_of']))}, not counted above: {empty} "
+                    f"empty, {full} full, {fault} other no-dock (dock fault?).</div>", unsafe_allow_html=True)
+    with r:
+        as_of = pd.Timestamp(meta["as_of"])
+        age = int((now - as_of).total_seconds() // 60)
+        left = int((end - now).total_seconds() // 60)
+        win = f"<b>{left} min left</b>" if left > 0 else f"<b>expired {-left} min ago</b>"
+        st.markdown(f"<div class='prov'><b>Feed snapshot {hm(as_of)}, {age} min old</b> ({meta['source']}). "
+                    f"Forecast window {hm(origin)} to {hm(end)}, {win}. {meta['forecast_stations']:,} stations "
+                    f"forecast; a {meta['gap_slots'] / 4:g} h gap counted as unknown.</div>", unsafe_allow_html=True)
+    m, t = st.columns([3, 2])
+    with m:
+        layers = marks(rt[(rt.bikes_now > 0) & (rt.docks_now > 0)], False)
+        layers.append(pdk.Layer("ScatterplotLayer", rt[(rt.bikes_now == 0) | (rt.docks_now == 0)],
+                                get_position="[lon, lat]", get_fill_color=[21, 23, 28], get_radius=30,
+                                radius_min_pixels=1.5))
+        map_key([("vide", "Vide 50%+"), ("plein", "Plein 50%+"), ("sqr", "Empty or no dock at snapshot (not a forecast)")])
+        deck(layers, height=380)
+    with t:
+        tv = new_v.head(4) if len(new_v) else rt[rt.bikes_now > 0].sort_values("p_empty_60", ascending=False).head(4)
+        st.markdown("**Vide** (most likely to run out of bikes)")
+        st.dataframe(pd.DataFrame({"Sq.": [square(a, b) for a, b in zip(tv.lat, tv.lon)], "Station": tv.name,
+                                   "bikes now": tv.bikes_now.astype(int),
+                                   "Peak 15-min risk": (tv.p_empty_60 * 100).round().astype(int).astype(str) + "%"}),
+                     hide_index=True, width="stretch")
+        tp = new_p.head(4) if len(new_p) else rt[rt.docks_now > 0].sort_values("p_full_60", ascending=False).head(4)
+        st.markdown("**Plein** (most likely to run out of free docks)")
+        st.dataframe(pd.DataFrame({"Sq.": [square(a, b) for a, b in zip(tp.lat, tp.lon)], "Station": tp.name,
+                                   "docks now": tp.docks_now.astype(int),
+                                   "Peak 15-min risk": (tp.p_full_60 * 100).round().astype(int).astype(str) + "%"}),
+                     hide_index=True, width="stretch")
+    live_buttons()
+
+
+# ---------------------------------------------------------------- log ----------------
+
+def log_view():
+    ev = store().events()
+    st.markdown("<div class='lead'>Action log</div>", unsafe_allow_html=True)
+    if ev.empty:
+        st.info("No events yet. Rows appear when a plan is proposed on the Plan tab and when someone approves or "
+                "rejects it.")
+        return
+    names = {"executed_dry_run": "dry run"}
+    pick = st.segmented_control("Event", ["proposed", "invalid", "approved", "rejected", "dry run"],
+                                selection_mode="multi", key="log_filter")
+    rows = []
+    first = {}
+    for e in ev.itertuples():
+        p = json.loads(e.payload)
+        if e.event == "proposed":
+            first[e.id] = p
+        prop = first.get(e.id, {})
+        if e.event == "proposed":
+            det = f"{len(p.get('moves', []))} moves, {p.get('bikes_total')} bikes"
+            if p.get("attempts", 1) > 1 and p.get("rejected_reasons"):
+                det += f", after 1 retry ({p['rejected_reasons'][0]})"
+            trace = p.get("trace_url") or ("no model call" if e.actor == "greedy rule" else "")
+        elif e.event == "invalid":
+            det = f"{p.get('attempts')} attempts: " + "; then ".join(p.get("reasons", []))
+            trace = tracer().trace_url(p.get("trace_id")) or ""
+        elif e.event == "approved":
+            det, trace = p.get("typed", ""), "no model call"
+        elif e.event == "rejected":
+            det, trace = p.get("reason") or p.get("typed", ""), "no model call"
+        else:
+            det, trace = f"{len(prop.get('moves', []))} moves recorded, no truck sent", "no model call"
+        o = prop.get("origin")
+        ts = pd.Timestamp(e.ts)
+        ts = (ts.tz_localize("UTC") if ts.tzinfo is None else ts).tz_convert(C.TZ)
+        rows.append({"Moment": moment(pd.Timestamp(o)) if o else "", "Time": ts.strftime("%d %b %H:%M:%S"),
+                     "Plan": e.id, "Event": names.get(e.event, e.event), "Actor": e.actor, "Detail": det,
+                     "Trace": trace})
+    out = pd.DataFrame(rows)
+    if pick:
+        out = out[out.Event.isin(pick)]
+    st.dataframe(out.iloc[::-1], hide_index=True, width="stretch",
+                 column_config={"Trace": st.column_config.LinkColumn("Trace", display_text=r"(https?://.*traces/.{6}).*")})
+
+
+if replay_t.open:
+    with replay_t:
+        replay_view()
+if plan_t.open:
+    with plan_t:
+        plan_view()
+if eval_t.open:
+    with eval_t:
+        eval_view()
+if live_t.open:
+    with live_t:
+        live_view()
+if log_t.open:
+    with log_t:
+        log_view()
