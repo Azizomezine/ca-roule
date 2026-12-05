@@ -21,6 +21,11 @@ def main() -> int:
     sub.add_parser("fetch", help="download the Velib' dataset from Hugging Face into data/velib (~95 MB)")
     sub.add_parser("load", help="build the ClickHouse tables from data/velib")
     sub.add_parser("check-clickhouse", help="test the configured SQL connection without creating tables")
+    sub.add_parser("daily-init", help="create the hourly Vélib tables and block-alert view")
+    sub.add_parser("daily-import", help="bootstrap hourly history from downloaded raw GBFS snapshots")
+    sub.add_parser("daily-capture", help="capture the latest official Vélib GBFS snapshot")
+    daily_parser = sub.add_parser("daily-forecast", help="publish the 04:00 Timestral-28M forecast")
+    daily_parser.add_argument("--at", help="historical 04:00 Europe/Paris origin for a replay")
     p = sub.add_parser("propose", help="run the agent once; writes a proposal, executes nothing")
     p.add_argument("--at", default="2026-12-04 08:00", help="forecast origin, Paris time")
     p.add_argument("--allow-untraced", action="store_true", help="run even if Langfuse is not configured")
@@ -75,6 +80,22 @@ def main() -> int:
         store = Store.configured(init_schema=False)
         try:
             print(store.df("SELECT version() AS version").to_string(index=False))
+        finally:
+            store.close()
+        return 0
+
+    if args.cmd.startswith("daily-"):
+        from . import daily
+
+        store = Store.configured(init_schema=False)
+        try:
+            daily.init(store)
+            if args.cmd == "daily-import":
+                print(json.dumps({"hourly_rows_written": daily.import_archive(store)}))
+            elif args.cmd == "daily-capture":
+                print(json.dumps({"hourly_rows_written": daily.capture(store)}))
+            elif args.cmd == "daily-forecast":
+                print(json.dumps(daily.forecast(store, at=args.at)))
         finally:
             store.close()
         return 0

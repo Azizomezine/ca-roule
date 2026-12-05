@@ -43,6 +43,18 @@ uv run streamlit run app.py
 
 Open the Local URL printed by Streamlit and choose **Replay last week**. The download is about 95 MB. `load` imports the recorded station data and the committed forecast results, so replay needs no API key or new backtest.
 
+### Daily forecast storage
+
+Set the ClickHouse connection in `.env` to use the shared service. These commands create the hourly schema, bootstrap it from downloaded snapshots and replay a historical 04:00 Paris origin.
+
+```bash
+uv run python -m videplein daily-init
+uv run python -m videplein daily-import
+uv run python -m videplein daily-forecast --at "2026-12-04 04:00"
+```
+
+In production, schedule `daily-capture` hourly before the hour ends and `daily-forecast` daily at 04:00 in `Europe/Paris`. The output is in `vp.velib_forecasts` and the three-hour alerts are in `vp.velib_forecast_blocks`. These commands are separate from the dashboard's 15-minute replay.
+
 <details>
 <summary>Run the agent, CLI and evaluation</summary>
 
