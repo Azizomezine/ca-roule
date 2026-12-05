@@ -76,7 +76,7 @@ Filling `actual` once the hour has passed would let the dashboard track live acc
 
 For each 3 h block, the alerted stations go into the existing planning loop:
 
-1. **Candidate moves** (`videplein/planner.py`): every legal move from a station with spare bikes to an alerted empty station, with the donor, the radius, the capacity and the maximum size. Full alerts become stations to take bikes from. Today the planner reads `vp.risk_60` (chance of running empty within 60 minutes); it must read the block alerts from `velib_forecasts` instead.
+1. **Candidate moves** (`videplein/planner.py`): transfers from stations with spare bikes to stations flagged for low bike stock, bounded by the donor, radius, capacity and truck size. Donors with a low-dock alert can help on both sides. The 28M daily replay reads the historical three-hour alerts from `vp.velib_forecasts` and the stock at the start of the block. The original 15-minute replay still reads `vp.risk_60`.
 2. **Mistral Large 4 team** (`videplein/agent.py`): the orchestrator writes a brief from the forecast summary, the drafter picks move ids and bike counts from the legal list, and the critic checks the draft against the forecast and the greedy plan. The model never computes a number itself.
 3. **Validator** (`agent.validate`): rejects unknown moves, oversize moves, a receiver served twice, an overdrawn donor or more than 6 stops. A rejected plan gets one retry with the reason; if it still fails, it is logged as `invalid` and the greedy plan is shown instead.
 
@@ -85,6 +85,7 @@ For each 3 h block, the alerted stations go into the existing planning loop:
 - A named dispatcher types `approve <id>` or rejects with a reason (`videplein/approval.py`).
 - Nothing executes without approval, and execution is a dry run. Sending real orders to trucks is out of scope.
 - Every proposal, decision and dry run is appended to the ClickHouse action log (`vp.action_log`).
+- For a judge walkthrough, `VP_JUDGE_DEMO=1` enables a one-click simulated approval and dry run in a separate action log. The trace marks the simulated decision.
 
 ## 7. Observe (In repo)
 
@@ -124,6 +125,6 @@ Built since this page was first written:
 Not built yet:
 - The schedule itself: `daily-capture` hourly and `daily-forecast` at 04:00 must be set up in cron or another scheduler.
 - Nothing fills `actual` in `vp.velib_forecasts` yet.
-- The planner and the agents still work on the 60-minute risk table (`vp.risk_60`), not on 3 h blocks.
+- Operational planning from future three-hour blocks. The dashboard currently plans and evaluates these blocks in historical replay.
 - `velib_backtest.py` and `RESULTS.md`, the source of the expected-performance numbers above, live outside `build`.
 - The Mistral agents do not beat greedy overall yet: in the 28-moment Large 4 evaluation (`results/agent_eval.json`), all 28 plans were valid, but they left 27.3 more zero-bike station-minutes per moment than greedy (95% CI 7.0 to 53.0) while saving 18.2 no-free-dock minutes (95% CI 5.9 to 33.2).

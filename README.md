@@ -72,6 +72,8 @@ uv run python -m videplein daily-forecast --at "2026-12-04 04:00"
 
 In production, schedule `daily-capture` hourly before the hour ends and `daily-forecast` daily at 04:00 in `Europe/Paris`. The output is in `vp.velib_forecasts` and the three-hour alerts are in `vp.velib_forecast_blocks`. These commands are separate from the dashboard's 15-minute replay.
 
+Open **28M daily replay** to review the three-hour alerts and request a plan. The default flow requires a named dispatcher to type the exact approval phrase before showing a dry-run receipt. For a judge walkthrough, start the app with `VP_JUDGE_DEMO=1 uv run streamlit run app.py` and use **Run automatic judge demo**. This mode simulates approval in an isolated action log and labels the simulated decision in Langfuse.
+
 <details>
 <summary>Run the agent, CLI and evaluation</summary>
 
@@ -119,7 +121,7 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 2. **Propose.** [The planner](videplein/planner.py) enumerates legal moves and bike limits. The Large 4 orchestrator, drafter and critic work from those candidates. [The validator](videplein/agent.py) rejects unknown moves, oversize loads, duplicate receivers, overdrawn donors and plans over six stops.
 3. **Approve and replay.** [A named dispatcher](videplein/approval.py) types the exact confirmation phrase. The dry run is logged in ClickHouse. [The replay](videplein/simulate.py) compares the same two hours with and without the approved moves. With tracing configured, Langfuse records the agent calls and validator checks.
 
-**In production:** one Timestral-28M run a day at 04:00 Europe/Paris, a 24-hour forecast for all 1,515 stations in about 5 seconds, alerts grouped into 3-hour blocks. The forecast side is built in [`videplein/daily.py`](videplein/daily.py) (see [the daily pipeline](#daily-pipeline-timestral-28m) below); the planner and agents still read the 60-minute risk table and are not yet wired to the blocks. Full description: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+**Daily workflow:** one Timestral-28M run at 04:00 Europe/Paris, a 24-hour forecast, and alerts grouped into three-hour blocks. [The daily pipeline](#daily-pipeline-timestral-28m) stores them in ClickHouse. The 28M daily replay plans against historical blocks and observed stocks at block start. Full description: [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
 ### Architecture
 
