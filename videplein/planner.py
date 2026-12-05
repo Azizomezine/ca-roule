@@ -57,6 +57,11 @@ def candidates(risk: pd.DataFrame, per_receiver: int = 3, full_per_receiver: int
         near = list(order[:per_receiver])
         extra = [j for j in order[per_receiver:] if full[j] and dist[j] <= C.DONOR_RADIUS_M][:full_per_receiver]
         need = max(1, int(np.ceil(C.TARGET_BIKES - max(r.q50_60, 0))))
+        # The range next to the decision: bikes to stay at TARGET_BIKES in 60 min at the median
+        # forecast, and in the low case (q10: 1 chance in 10 the station drains faster).
+        need_low = max(need, int(np.ceil(C.TARGET_BIKES - max(r.q10_60, 0))))
+        band = {"to_q10_60": round(float(r.q10_60), 1), "to_q50_60": round(float(r.q50_60), 1),
+                "to_q90_60": round(float(r.q90_60), 1), "bikes_for_median": need, "bikes_for_q10": need_low}
         for j in near + extra:
             if dist[j] > C.DONOR_RADIUS_M:
                 continue
@@ -73,7 +78,7 @@ def candidates(risk: pd.DataFrame, per_receiver: int = 3, full_per_receiver: int
                 "to_id": int(r.station_id), "to_name": r["name"],
                 "to_bikes_now": int(r.bikes_now), "to_p_empty_60": round(float(r.p_empty_60), 2),
                 "to_minutes_to_empty": None if np.isnan(r.minutes_to_empty) else int(r.minutes_to_empty),
-                "distance_m": int(dist[j]), "max_bikes": max_bikes,
+                "distance_m": int(dist[j]), "max_bikes": max_bikes, **band,
                 # Coordinates for truck routing (assign_trucks). Not shown to the model.
                 "from_lat": float(d.lat), "from_lon": float(d.lon),
                 "to_lat": float(r.lat), "to_lon": float(r.lon),

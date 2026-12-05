@@ -567,6 +567,21 @@ def whatif(res, origin):
     return _whatif(origin, json.dumps(res["moves"], sort_keys=True, default=str))
 
 
+def band_text(m):
+    """The receiver's own forecast range at 60 min, without the delivery."""
+    if not m or m.get("to_q50_60") is None:
+        return ""
+    return f"{m['to_q50_60']:.0f} ({m['to_q10_60']:.0f}–{m['to_q90_60']:.0f})"
+
+
+def need_text(m):
+    """Bikes needed to hold the target at the median forecast and in the low (q10) case."""
+    if not m or m.get("bikes_for_median") is None:
+        return ""
+    lo, hi = m["bikes_for_median"], m["bikes_for_q10"]
+    return f"{lo}" if lo == hi else f"{lo} median, {hi} q10"
+
+
 def agents_block(res):
     """Who did what in this run: forecast agent, orchestrator, drafter, critic, then the human."""
     import html
@@ -622,7 +637,7 @@ def plan_card(res, origin, risk_df):
         agents_block(res)
         if res.get("trace_url"):
             st.markdown(f"<div class='muted'>One trace per run; it holds every call and every check. "
-                        f"<a href='{res['trace_url']}' target='_blank'>Langfuse trace</a> (sign-in needed)</div>",
+                        f"<a href='{res['trace_url']}' target='_blank'>Langfuse trace</a></div>",
                         unsafe_allow_html=True)
         elif not res.get("traced", True):
             st.markdown("<span class='tag'>Not traced: Langfuse is off</span>", unsafe_allow_html=True)
@@ -783,12 +798,17 @@ def plan_view():
             st.markdown(f"**Truck routes** <span class='muted'>{len(res['trucks'])} trucks · "
                         f"{a.get('speed_kmh', 15):g} km/h, roads {a.get('road_factor', 1.3):g} × straight line, "
                         f"{a.get('stop_minutes', 5)} min a stop</span>", unsafe_allow_html=True)
+            st.markdown(f"<div class='muted'><b>in 60 min</b>: Timestral's forecast of bikes at the receiver "
+                        f"without the delivery, median (q10–q90). <b>needs</b>: bikes to keep {C.TARGET_BIKES} "
+                        "there at the median, and if it drains as fast as the q10 case.</div>",
+                        unsafe_allow_html=True)
             sqs = risk_df.set_index("station_id")
             for t in res["trucks"]:
                 late = f"{t['late_min']} min late" if t["late_min"] else "on time"
                 st.markdown(f"Truck {t['truck']}: leave by {hm(pd.Timestamp(t['leave_by']))} · {t['bikes']} bikes "
                             f"· {t['road_km']} km · {late}")
                 pick = {s["move_id"]: s for s in t["stops"] if s["action"] == "pickup"}
+                mv = {m["move_id"]: m for m in res.get("moves") or []}
                 rows = []
                 for k, s in enumerate([s for s in t["stops"] if s["action"] == "drop"], 1):
                     p = pick.get(s["move_id"], {})
@@ -796,6 +816,8 @@ def plan_view():
                     tsq = square(sqs.lat.get(s["station_id"]), sqs.lon.get(s["station_id"]))
                     rows.append({"#": k, "from (donor)": f"{fsq} {p.get('name', '')}", "to": f"{tsq} {s['name']}",
                                  "bikes": s["bikes"],
+                                 "in 60 min": band_text(mv.get(s["move_id"])),
+                                 "needs": need_text(mv.get(s["move_id"])),
                                  "arrive": hm(origin + pd.Timedelta(minutes=t["leave_by_min"] + s["eta_min"])),
                                  "due": ("not within 2 h" if s["deadline_min"] >= 120
                                          else hm(origin + pd.Timedelta(minutes=s["deadline_min"])))})

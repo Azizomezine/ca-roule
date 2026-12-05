@@ -39,7 +39,10 @@ SYSTEM = (
     "stations most likely to run empty soonest, short distances, and never serve the same "
     "receiving station twice. A donor with a high from_p_full_60 is about to have no free dock: "
     "taking bikes from it fixes two problems with one stop (kind \"relieves_full\"), so prefer "
-    "it when the extra distance is small. You cannot execute anything: a human dispatcher reviews your "
+    "it when the extra distance is small. Each move also gives the receiver's forecast range in 60 "
+    "minutes (to_q10_60 to to_q90_60) and the bikes needed to keep it stocked at the median "
+    "(bikes_for_median) and if it drains fast (bikes_for_q10); say in the rationale which case the plan "
+    "covers. You cannot execute anything: a human dispatcher reviews your "
     'plan. Answer with one JSON object: {"moves": [{"move_id": "m01", "bikes": 5}, ...], '
     '"rationale": "<three sentences at most, mention the uncertainty>", "confidence": '
     '"low" | "medium" | "high"}. "bikes" must be between 1 and that move\'s max_bikes.'
