@@ -25,7 +25,7 @@ from videplein import agent, approval, live, planner, risk, simulate, tracing
 from videplein import config as C
 from videplein.store import Store
 
-st.set_page_config(page_title="Vide/Plein", page_icon="🚲", layout="wide")
+st.set_page_config(page_title="Ça Roule", page_icon="🚲", layout="wide")
 
 FROZEN = "20261205T045046Z-663b8c"  # results/backtest.json run_id
 DEFAULT_MOMENT = pd.Timestamp("2026-11-30 07:00", tz=C.TZ)
@@ -292,7 +292,7 @@ else:
     model_chip = "<span class='chip warn'>⚠ No model key: greedy rule</span>"
 lf_chip = ("<span class='chip ok'>✓ Langfuse on</span>" if tracer().enabled
            else "<span class='chip warn'>⚠ Langfuse off</span>")
-st.markdown(f"<div class='vp-top'><span class='vp-brand'>🔴🔵 Vide/Plein</span><span>"
+st.markdown(f"<div class='vp-top'><span class='vp-brand'>🔴🔵 Ça Roule</span><span>"
             f"<span class='chip wide'>Timestral-123M</span><span class='chip wide'>ClickHouse</span>"
             f"{model_chip}{lf_chip}</span></div>", unsafe_allow_html=True)
 
