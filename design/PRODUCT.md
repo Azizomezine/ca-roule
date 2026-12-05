@@ -52,9 +52,10 @@ approximation.
   greedy plan is labelled as such. The UI must say which one ran.
 - Langfuse tracing can be off; the UI must say so.
 - The what-if replay shifts recorded curves; it does not model riders. Always labelled.
-- Not yet built (other agents): truck routes with stop order (A2), three-arm agent
-  evaluation LLM vs greedy vs none (A2), `Store.origins()`, `Store.risk_at()`,
-  `Store.band()` (A1).
+- Built in wave A: truck routes with stop order and leave-by times (`planner.assign_trucks`),
+  one validator retry in `agent.propose`, the three-arm evaluation (`videplein/evaluate.py`),
+  `Store.origins()`, `Store.risk_at()`, `Store.band()`. No Mistral key exists yet: every LLM
+  answer on hand is OpenAI gpt-4.1 standing in for Mistral Large 4.
 
 ## Evidence on Hand
 
@@ -62,7 +63,12 @@ approximation.
   q10-q90 coverage 78%, pass line passed, greedy what-if 7,305 to 660 empty minutes.
 - `results/replay.parquet`: 35,980 rows, one per station and origin, forecast and outcome.
 - Live run 2026-12-05 05:04 Paris: 1,290 stations forecast.
-- No agent evaluation numbers exist yet; the wireframe labels those as placeholders.
+- `results/agent_eval.json` / `.parquet`: 28 origins x none / greedy / LLM (real gpt-4.1).
+  The LLM arm left stations empty 47.1 more station-minutes per origin than greedy
+  (95% CI 12.9 to 85.7) and had 20.9 fewer no-dock minutes (CI 8.0 to 35.4); 4 of 28 LLM
+  plans were invalid after one retry.
+- `results/calibration.json`: raw forecast under-confident (said 25%, 38% ran out);
+  isotonic fit on the week before cuts calibration error from 0.0212 to 0.0020.
 
 ## Product Principles
 

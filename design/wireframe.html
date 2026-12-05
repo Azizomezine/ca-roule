@@ -13,18 +13,19 @@
   --page: #ffffff;          /* the atlas page: every work area */
   --ink: #15171c;
   --ink-2: #474d59;         /* secondary text, 8.6:1 on white */
-  --ink-3: #6a7180;         /* tertiary, 4.9:1 on white */
+  --ink-3: #5f6673;         /* tertiary, 5.9:1 on white */
   --rule: #d8dce3;
   --rule-2: #eef0f4;
-  --margin: #15171c;        /* atlas margin band */
+  --margin: #15171c;        /* atlas square chip */
   --margin-ink: #f2f3f5;
-  --map-ground: #f4f5f7;
+  --frame: #f0f2f5;         /* light map margin band: the data stays the darkest thing */
+  --frame-ink: #5f6673;
+  --map-ground: #f7f8fa;
   --arr-fill: #ffffff;
-  --arr-line: #8a6fb8;      /* arrondissement boundary, the atlas violet */
+  --arr-line: #a48fc9;      /* arrondissement boundary, the atlas violet */
   --vide: #d6393a;          /* runs out of bikes */
   --vide-wash: rgba(214, 57, 58, .14);
   --plein: #1f6fd1;         /* runs out of docks */
-  --plein-wash: rgba(31, 111, 209, .12);
   --calm: #a7adb8;
   --action: #1b3a6b;        /* the one action colour */
   --action-hover: #142c52;
@@ -42,15 +43,13 @@ body { margin: 0; background: var(--desk); color: var(--ink); font-family: var(-
   line-height: 1.4; -webkit-font-smoothing: antialiased; }
 ::selection { background: #cfe0f7; color: var(--ink); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
-button, input, select { font: inherit; color: inherit; }
-.num, td.n, .tab-num { font-variant-numeric: tabular-nums; }
-.narrow { font-stretch: 75%; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.num, td.n { font-variant-numeric: tabular-nums; }
 
 /* ---------- shell ---------- */
 .bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: stretch; gap: var(--s5);
   height: 56px; padding: 0 var(--s5); background: var(--page); border-bottom: 1px solid var(--rule); }
 .mark { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.12rem; letter-spacing: -.01em; white-space: nowrap; }
-.mark svg { flex: none; }
 .tabs { display: flex; align-items: stretch; gap: 2px; }
 .tab { all: unset; cursor: pointer; display: flex; align-items: center; padding: 0 12px; font-size: .94rem; font-weight: 600; color: var(--ink-2);
   border-bottom: 3px solid transparent; margin-bottom: -1px; white-space: nowrap; }
@@ -65,49 +64,49 @@ button, input, select { font: inherit; color: inherit; }
 .chip.ok { color: var(--ok); }
 
 .wf { display: flex; align-items: center; gap: var(--s3); padding: 6px var(--s5); background: #f6f3e7;
-  border-bottom: 1px dashed #b9bfca; font-size: .74rem; color: var(--ink-2); }
-.wf b { font-weight: 700; color: var(--ink); }
-.wf .seg { display: inline-flex; border: 1px solid #b9bfca; border-radius: 5px; overflow: hidden; background: #fff; }
+  border-bottom: 1px dashed #b9bfca; font-size: .74rem; color: var(--ink-2); flex-wrap: wrap; row-gap: 4px; }
+.wf b { font-weight: 700; color: var(--ink); white-space: nowrap; }
+.wf .seg { display: inline-flex; border: 1px solid #b9bfca; border-radius: 5px; overflow: hidden; background: #fff; flex: none; }
 .wf .seg button { all: unset; cursor: pointer; padding: 2px 8px; font-weight: 600; white-space: nowrap; }
 .wf > span { white-space: nowrap; }
 .wf .seg button + button { border-left: 1px solid #d6dae1; }
 .wf .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .wf .seg button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.wf .note { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
-main { padding: var(--s4) var(--s5) var(--s6); max-width: 1680px; margin: 0 auto; }
+main { padding: var(--s3) var(--s5) var(--s6); max-width: 1680px; margin: 0 auto; }
 .panel[hidden] { display: none; }
 
 /* ---------- headline ---------- */
-.head { display: flex; align-items: flex-end; gap: var(--s6); margin: var(--s2) 0 var(--s3); }
-.head h1 { margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--ink-2); letter-spacing: 0; }
+.head { display: flex; align-items: flex-start; gap: var(--s5); margin: var(--s2) 0 var(--s3); }
+.head h1 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--ink-2); letter-spacing: 0; }
 .big { display: flex; align-items: baseline; gap: 10px; }
-.big .v { font-size: 3.3rem; line-height: .95; font-weight: 750; letter-spacing: -.03em; }
-.big .l { font-size: 1.02rem; font-weight: 600; max-width: 15ch; line-height: 1.2; }
-.pair { display: flex; gap: var(--s6); align-items: flex-end; }
-.lead { font-size: 1.85rem; line-height: 1.15; font-weight: 700; letter-spacing: -.015em; margin: 0; max-width: 34ch; text-wrap: balance; }
-.lead .v { font-size: 1.15em; }
-.sub { margin: 6px 0 0; color: var(--ink-2); font-size: .92rem; max-width: 80ch; }
-.prov { margin-left: auto; max-width: 430px; font-size: .8rem; color: var(--ink-2); border-left: 1px solid var(--rule); padding-left: var(--s4); }
-.prov b { color: var(--ink); font-weight: 650; }
+.big .v { font-size: 3rem; line-height: .95; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.big .l { font-size: .98rem; font-weight: 600; max-width: 16ch; line-height: 1.2; }
+.pair { display: flex; gap: var(--s6); align-items: flex-end; flex-wrap: wrap; }
+.lead { font-size: 1.6rem; line-height: 1.18; font-weight: 700; letter-spacing: -.015em; margin: 0; max-width: 52ch; text-wrap: balance; }
+.lead .v { font-size: 1.1em; }
+.sub { margin: 6px 0 0; color: var(--ink-2); font-size: .9rem; max-width: 82ch; }
+.prov { margin-left: auto; flex: 0 1 400px; font-size: .8rem; color: var(--ink-2); border-left: 3px solid var(--warn-line); padding: 2px 0 2px var(--s3); }
+.prov b { color: var(--ink); font-weight: 700; }
+.prov.plain { border-left-color: var(--rule); }
 
 /* ---------- work areas ---------- */
-.grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
 .sheet { background: var(--page); border: 1px solid var(--rule); border-radius: var(--r); }
-.sheet > header { display: flex; align-items: baseline; gap: var(--s3); padding: var(--s3) var(--s4) 0; }
+.sheet > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px var(--s3); padding: var(--s3) var(--s4) 0; }
 .sheet h2 { margin: 0; font-size: .98rem; font-weight: 700; }
-.sheet h2 + .hint { color: var(--ink-3); font-size: .78rem; }
+.sheet .hint { color: var(--ink-3); font-size: .78rem; }
 .sheet .body { padding: var(--s3) var(--s4) var(--s4); }
-.stack { display: grid; gap: var(--s4); }
+.stack { display: grid; gap: var(--s3); }
 
 /* map */
-.mapwrap { position: relative; padding: 10px; }
-.mapwrap svg { display: block; width: 100%; height: auto; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 var(--s4) var(--s3); font-size: .78rem; color: var(--ink-2); }
+.mapwrap { position: relative; padding: 4px 10px 10px; }
+.mapwrap svg { display: block; width: 100%; height: auto; max-height: 470px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px var(--s4) 0; font-size: .78rem; color: var(--ink-2); align-items: center; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin-left: auto; font-weight: 600; color: var(--ink); }
 .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--ink); color: #fff; padding: 8px 10px; border-radius: 5px;
   font-size: .78rem; line-height: 1.35; max-width: 280px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
-.tip b { font-weight: 700; }
 .tip .sq { background: #fff; color: var(--ink); }
 
 /* atlas square chip: the signature */
@@ -116,11 +115,9 @@ main { padding: var(--s4) var(--s5) var(--s6); max-width: 1680px; margin: 0 auto
 
 /* tables */
 table { width: 100%; border-collapse: collapse; font-size: .84rem; table-layout: fixed; }
-table.auto { table-layout: auto; }
 th { text-align: left; font-weight: 600; color: var(--ink-3); font-size: .72rem; padding: 6px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 td { padding: 6px 8px; border-bottom: 1px solid var(--rule-2); vertical-align: middle; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
-tbody tr { cursor: default; }
 tbody tr.pick { cursor: pointer; }
 tbody tr.pick:hover, tbody tr.hl { background: #f1f5fb; }
 tbody tr.sel { background: #e6eefa; }
@@ -132,8 +129,8 @@ tbody tr.sel { background: #e6eefa; }
 .dot.v { background: var(--vide); }
 .dot.p { background: #fff; border: 2.5px solid var(--plein); }
 .dot.k { background: var(--ink); }
-.dot.ring { background: transparent; border: 2px solid var(--ink); }
-.dot.c { background: var(--calm); width: 7px; height: 7px; }
+.dot.c { background: var(--calm); width: 6px; height: 6px; }
+.selmark { width: 13px; height: 13px; border: 2.5px solid var(--action); display: inline-block; transform: rotate(45deg); flex: none; }
 .range { white-space: nowrap; }
 .pct { font-weight: 700; }
 
@@ -144,9 +141,11 @@ tbody tr.sel { background: #e6eefa; }
 .btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .btn.ghost { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px #b9bfca; }
 .btn.ghost:hover { background: var(--rule-2); }
+.btn.danger { background: #fff; color: var(--err-ink); box-shadow: inset 0 0 0 1px var(--err-line); }
 .btn[disabled] { opacity: .45; cursor: not-allowed; }
 .btn.sm { height: 32px; padding: 0 12px; font-size: .8rem; }
-a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; display: inline-flex; align-items: center; gap: 5px; }
+.btn[aria-pressed="true"] { background: var(--ink); color: #fff; box-shadow: none; }
+a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 
 /* callouts */
 .call { display: flex; gap: 10px; padding: 10px 12px; border-radius: 6px; font-size: .84rem; border: 1px solid; }
@@ -156,72 +155,64 @@ a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; dis
 .call.info { background: #eef3fb; border-color: #c6d6ee; color: #1d3a64; }
 .call.okc { background: #eaf5ec; border-color: #b8dcc0; color: #134f20; }
 .call b { font-weight: 700; }
-.approx { font-size: .76rem; color: var(--ink-3); margin-top: 6px; }
+.approx { font-size: .76rem; color: var(--ink-3); margin: 6px 0 0; }
+.fixture { display: inline-block; font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #6b4a00;
+  background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 3px; padding: 0 5px; vertical-align: 2px; }
 
 /* replay */
-.moments { display: flex; gap: 8px; align-items: flex-end; padding: 10px 14px 8px; overflow-x: auto; }
-.day { display: grid; gap: 4px; }
-.day .dl { font-size: .7rem; color: var(--ink-3); font-weight: 600; white-space: nowrap; }
-.day .cols { display: flex; gap: 2px; align-items: flex-end; height: 34px; }
-.mbtn { all: unset; cursor: pointer; width: 13px; display: grid; align-items: end; height: 100%; position: relative; border-radius: 3px; }
-.mbtn i { display: block; width: 100%; border-radius: 3px 3px 0 0; background: #c3c8d1; }
-.mbtn:hover i { background: #8f96a3; }
-.mbtn[aria-pressed="true"] i { background: var(--ink); }
-.mbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.rtop { display: flex; align-items: stretch; }
-.rtop .moments { flex: none; border-right: 1px solid var(--rule-2); }
-.scrub { flex: 1; display: flex; align-items: center; gap: var(--s4); padding: 10px 18px; }
-#replay .lead { max-width: none; font-size: 1.6rem; }
-#replay .head { margin: var(--s3) 0; }
-#plan .lead { font-size: 1.6rem; max-width: none; }
-#plan .head { margin: var(--s2) 0 var(--s3); }
-.scrub input[type=range] { width: 100%; accent-color: var(--ink); height: 28px; margin: 0; }
-.clock { font-size: 1.6rem; font-weight: 750; font-variant-numeric: tabular-nums; min-width: 4.2ch; letter-spacing: -.02em; }
-.phase { font-size: .86rem; font-weight: 600; color: var(--ink-2); width: 230px; flex: none; }
-.ticks { display: flex; justify-content: space-between; font-size: .68rem; color: var(--ink-3); padding: 0 2px; }
+.rtop { display: flex; align-items: stretch; flex-wrap: wrap; }
+.picker { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-right: 1px solid var(--rule-2); }
+.picker select { height: 36px; border: 1px solid #b9bfca; border-radius: 6px; padding: 0 8px; background: #fff; font-weight: 600; }
+.reveal { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
+.clock { font-size: 1.5rem; font-weight: 750; font-variant-numeric: tabular-nums; min-width: 4.2ch; letter-spacing: -.02em; }
+.phase { font-size: .86rem; font-weight: 600; color: var(--ink-2); margin-left: auto; }
 
 /* plan */
-.route { border-top: 1px solid var(--rule); padding-top: 8px; margin-top: 8px; }
-.rt td { padding: 4px 6px; font-size: .8rem; } .rt th { padding: 4px 6px; }
-.rt .sq { min-width: 26px; height: 19px; font-size: .7rem; margin-right: 3px; }
-.route h3 { margin: 0 0 6px; font-size: .86rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-.stopn { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--action); color: #fff; font-size: .72rem; font-weight: 700; }
-.stopn.t2 { background: #fff; color: var(--action); box-shadow: inset 0 0 0 2px var(--action); }
+.attempts { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.attempts li { display: grid; grid-template-columns: 82px 1fr auto; gap: 10px; align-items: baseline; font-size: .84rem; padding: 6px 0; border-bottom: 1px solid var(--rule-2); }
+.attempts li:last-child { border-bottom: 0; }
+.attempts .who { font-weight: 700; }
+.decide { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) auto; gap: 8px; align-items: end; }
+.decide .row2 { grid-column: 1 / -1; display: flex; gap: 8px; align-items: end; }
 .field { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; color: var(--ink-2); }
-.field input { height: 40px; padding: 0 10px; border: 1px solid #b9bfca; border-radius: 6px; font-weight: 500; color: var(--ink); background: #fff; }
+.field input, .field select { height: 40px; padding: 0 10px; border: 1px solid #b9bfca; border-radius: 6px; font-weight: 500; color: var(--ink); background: #fff; }
 .field input::placeholder { color: #737a87; }
 .field input:focus { outline: 3px solid var(--focus); outline-offset: 0; border-color: var(--focus); }
 .stamp { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 2px solid; border-radius: 4px; font-weight: 800; font-size: .72rem;
-  letter-spacing: .06em; text-transform: uppercase; font-stretch: 85%; }
-.stamp.ok { color: var(--ok); }
-.stamp.no { color: var(--err-ink); }
-.stamp.inv { color: #8a5a00; }
-.stamp.prop { color: var(--action); }
-.stamp.dry { color: var(--ink-2); }
-.whatif { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--s4); }
-.wi .v { font-size: 1.7rem; font-weight: 750; letter-spacing: -.02em; }
+  letter-spacing: .06em; text-transform: uppercase; font-stretch: 85%; white-space: nowrap; }
+.stamp.ok { color: var(--ok); } .stamp.no { color: var(--err-ink); } .stamp.inv { color: #8a5a00; } .stamp.prop { color: var(--action); } .stamp.dry { color: var(--ink-2); }
+.stopn { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--action); color: #fff; font-size: .72rem; font-weight: 700; }
+.stopn.t2 { background: #fff; color: var(--action); box-shadow: inset 0 0 0 2px var(--action); }
+.rt td { padding: 4px 6px; font-size: .8rem; } .rt th { padding: 4px 6px; }
+.rt .sq { min-width: 26px; height: 19px; font-size: .7rem; margin-right: 3px; }
+.route h3 { margin: 10px 0 4px; font-size: .86rem; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.whatif { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.wi .v { font-size: 2rem; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.05; }
 .wi .v small { font-size: .9rem; color: var(--ink-3); font-weight: 600; }
-.wi .l { font-size: .78rem; color: var(--ink-2); }
-.multi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 14px; margin-top: 10px; }
-.multi figure { margin: 0; }
-.multi figcaption { font-size: .72rem; font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wi .l { font-size: .8rem; color: var(--ink-2); }
+.assume { font-size: .8rem; color: var(--ink-2); border-left: 3px solid var(--warn-line); padding-left: 10px; }
+.assume p { margin: 0 0 6px; font-size: .8rem; }
 .skel { background: linear-gradient(90deg, #eef0f3 0 40%, #f6f7f9 50%, #eef0f3 60% 100%); background-size: 300% 100%; animation: sk 1.4s ease-in-out infinite; border-radius: 4px; }
 @keyframes sk { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
 
 /* eval */
+.verdicts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); margin: 0 0 var(--s4); }
+.verdicts .prov { margin: 0; flex: none; }
+.pill.warn { background: var(--warn-bg, #fff4d6); color: var(--warn-ink); }
+table.tight td { padding-top: 4px; padding-bottom: 4px; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .evalgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
-#eval .lead { max-width: 44ch; font-size: 1.7rem; }
 .evalgrid .wide { grid-column: span 2; }
 .cap { font-size: .78rem; color: var(--ink-2); margin: 6px 0 0; }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #eaf5ec; color: var(--ok); }
+.tag { font-size: .7rem; font-weight: 700; padding: 1px 6px; border-radius: 3px; background: var(--err-bg); color: var(--err-ink); }
 
-/* responsive: 1280 projector and below */
 @media (max-width: 1360px) {
   html { font-size: 16px; }
   .chips .chip.opt { display: none; }
-  .grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-  .phase { min-width: 220px; }
+  .big .v { font-size: 2.6rem; }
+  .lead { font-size: 1.45rem; }
 }
 @media (max-width: 980px) {
   .bar { flex-wrap: wrap; height: auto; padding: 8px 16px; gap: 8px; }
@@ -229,16 +220,11 @@ a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; dis
   .tab { padding: 10px 12px; }
   .chips { display: none; }
   main { padding: 12px 16px 32px; }
-  .grid, .evalgrid { grid-template-columns: 1fr; }
+  .grid, .evalgrid, .whatif, .verdicts { grid-template-columns: 1fr; }
   .evalgrid .wide { grid-column: auto; }
-  .head { flex-direction: column; align-items: flex-start; gap: 12px; }
-  .prov { margin-left: 0; border-left: 0; padding-left: 0; }
-  .pair { gap: 20px; flex-wrap: wrap; }
-  .big .v { font-size: 2.4rem; }
-  .lead { font-size: 1.4rem; }
-  .whatif { grid-template-columns: 1fr; }
-  .wf { flex-wrap: wrap; }
-  .wf .note { margin-left: 0; }
+  .head { flex-direction: column; gap: 12px; }
+  .prov { margin-left: 0; }
+  .decide { grid-template-columns: 1fr; }
 }
 </style>
 </head>
@@ -253,7 +239,6 @@ a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; dis
     <symbol id="i-pause" viewBox="0 0 16 16"><path d="M4.5 3h2.6v10H4.5zM8.9 3h2.6v10H8.9z" fill="currentColor"/></symbol>
     <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 7.2v4M8 4.9v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
-    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#b9bfca" stroke-width="2"/></pattern>
   </defs>
 </svg>
 
@@ -285,532 +270,6 @@ a.link { color: var(--action); font-weight: 650; text-underline-offset: 3px; dis
 
 <script src="paris.js"></script>
 <script src="data.js"></script>
-<script>
-"use strict";
-const VP = window.VP, ARR = window.PARIS_ARR || [];
-const R = VP.replay, EV = VP.evaluation, LV = VP.live;
-const $ = (s, el = document) => el.querySelector(s);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const icon = (id, size = 16) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
-const fmt = n => n.toLocaleString("en-GB");
-const pct = p => `${Math.round(p * 100)}%`;
-const hhmm = (base, min) => { const [h, m] = base.split(":").map(Number); const t = h * 60 + m + min; return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
-
-/* ---------- state ---------- */
-const S = { tab: "live", live: "ok", llm: "mistral", trace: "on", plan: "proposed", step: 0, playing: false, sel: null, moment: 8, evalCase: 8, logFilter: "all" };
-const MOMENTS = EV.per_origin.map(p => p.origin);
-const DAYS = ["Sat 28", "Sun 29", "Mon 30", "Tue 1", "Wed 2", "Thu 3", "Fri 4"];
-const TIMES = ["07:00", "09:00", "12:00", "17:00"];
-const momentLabel = i => `${DAYS[Math.floor(i / 4)]} ${Math.floor(i / 4) < 3 ? "Nov" : "Dec"}, ${TIMES[i % 4]}`;
-
-/* ---------- atlas grid: the signature ---------- */
-const ALL = [...R.points, ...(LV ? LV.points : [])];
-const BOX = { lo0: 2.155, lo1: 2.55, la0: 48.758, la1: 48.954 };
-const COLS = "ABCDEFGH", NROWS = 6;
-function square(la, lo) {
-  const c = Math.min(7, Math.max(0, Math.floor((lo - BOX.lo0) / (BOX.lo1 - BOX.lo0) * 8)));
-  const r = Math.min(NROWS - 1, Math.max(0, Math.floor((BOX.la1 - la) / (BOX.la1 - BOX.la0) * NROWS)));
-  return COLS[c] + (r + 1);
-}
-const sqChip = (la, lo) => `<span class="sq">${square(la, lo)}</span>`;
-
-/* ---------- map ---------- */
-const KX = Math.cos(48.86 * Math.PI / 180);
-const M = 26; // margin band
-const MW = 900;
-let V = BOX, MH = 0; // current map view; one map is visible at a time
-function setView(v) { V = v; MH = Math.round(MW * (V.la1 - V.la0) / ((V.lo1 - V.lo0) * KX)); }
-setView(BOX);
-const px = lo => M + (lo - V.lo0) / (V.lo1 - V.lo0) * MW;
-const py = la => M + (V.la1 - la) / (V.la1 - V.la0) * MH;
-const colLon = c => BOX.lo0 + c * (BOX.lo1 - BOX.lo0) / 8, rowLat = r => BOX.la1 - r * (BOX.la1 - BOX.la0) / NROWS;
-function mapBase(hlSquare) {
-  const W = MW + 2 * M, H = MH + 2 * M;
-  let s = `<defs><clipPath id="${CLIP}"><rect x="${M}" y="${M}" width="${MW}" height="${MH}"/></clipPath></defs><rect x="0" y="0" width="${W}" height="${H}" fill="var(--margin)" rx="4"/>`;
-  s += `<rect x="${M}" y="${M}" width="${MW}" height="${MH}" fill="var(--map-ground)"/><g clip-path="url(#${CLIP})">`;
-  for (const a of ARR) {
-    const d = a.p.map((p, i) => (i ? "L" : "M") + px(p[0]).toFixed(1) + " " + py(p[1]).toFixed(1)).join("") + "Z";
-    s += `<path d="${d}" fill="var(--arr-fill)" stroke="var(--arr-line)" stroke-width="1.1" stroke-dasharray="5 3" stroke-opacity=".7"/>`;
-  }
-  const hc = hlSquare ? COLS.indexOf(hlSquare[0]) : -1, hr = hlSquare ? +hlSquare.slice(1) - 1 : -1;
-  const cx = c => Math.min(M + MW, Math.max(M, px(colLon(c)))), ry = r => Math.min(M + MH, Math.max(M, py(rowLat(r))));
-  if (hc >= 0) s += `<rect x="${cx(hc)}" y="${ry(hr)}" width="${cx(hc + 1) - cx(hc)}" height="${ry(hr + 1) - ry(hr)}" fill="rgba(27,58,107,.07)" stroke="var(--action)" stroke-width="2"/>`;
-  for (let c = 1; c < 8; c++) { const x = px(colLon(c)); if (x > M && x < M + MW) s += `<line x1="${x}" x2="${x}" y1="${M}" y2="${M + MH}" stroke="#c9ced6" stroke-width="1"/>`; }
-  for (let r = 1; r < NROWS; r++) { const y = py(rowLat(r)); if (y > M && y < M + MH) s += `<line x1="${M}" x2="${M + MW}" y1="${y}" y2="${y}" stroke="#c9ced6" stroke-width="1"/>`; }
-  s += `</g>`;
-  const lab = (x, y, t, on) => `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="13" font-weight="700" font-stretch="75%" fill="${on ? "#fff" : "#aeb4bf"}">${t}</text>`;
-  for (let c = 0; c < 8; c++) {
-    const a = cx(c), b = cx(c + 1); if (b - a < 8) continue;
-    const x = (a + b) / 2, on = c === hc;
-    if (on) s += `<rect x="${a}" y="0" width="${b - a}" height="${M}" fill="var(--action)"/><rect x="${a}" y="${M + MH}" width="${b - a}" height="${M}" fill="var(--action)"/>`;
-    s += lab(x, M / 2, COLS[c], on) + lab(x, H - M / 2, COLS[c], on);
-  }
-  for (let r = 0; r < NROWS; r++) {
-    const a = ry(r), b = ry(r + 1); if (b - a < 8) continue;
-    const y = (a + b) / 2, on = r === hr;
-    if (on) s += `<rect x="0" y="${a}" width="${M}" height="${b - a}" fill="var(--action)"/><rect x="${M + MW}" y="${a}" width="${M}" height="${b - a}" fill="var(--action)"/>`;
-    s += lab(M / 2, y, r + 1, on) + lab(W - M / 2, y, r + 1, on);
-  }
-  return { W, H, s };
-}
-let CLIP = "clip";
-function svgMap(id, layers, hlSquare, label) {
-  CLIP = "clip-" + id; const b = mapBase(hlSquare);
-  return `<svg id="${id}" viewBox="0 0 ${b.W} ${b.H}" role="img" aria-label="${esc(label)}"><g class="base">${b.s}</g><g class="lay" clip-path="url(#${CLIP})">${layers}</g></svg>`;
-}
-/* station glyphs: Vide = filled red dot, Plein = blue ring, calm = small grey dot */
-function glyph(p, o = {}) {
-  const x = px(p.lo).toFixed(1), y = py(p.la).toFixed(1), at = `data-id="${p.id}" class="stn"`;
-  if (o.kind === "vide") return `<circle ${at} cx="${x}" cy="${y}" r="${o.r || 5}" fill="var(--vide)" fill-opacity="${o.op || 1}" stroke="#fff" stroke-width="1.5"/>`;
-  if (o.kind === "plein") return `<circle ${at} cx="${x}" cy="${y}" r="${o.r || 4.5}" fill="#fff" stroke="var(--plein)" stroke-width="2.6" stroke-opacity="${o.op || 1}"/>`;
-  return `<circle ${at} cx="${x}" cy="${y}" r="2" fill="var(--calm)" fill-opacity=".75"/>`;
-}
-function stationLayers(points, opts = {}) {
-  let calm = "", mid = "", hot = "";
-  for (const p of points) {
-    if (p.pe >= .5) hot += glyph(p, { kind: "vide", r: 5.5 });
-    else if (p.pf >= .5) hot += glyph(p, { kind: "plein", r: 5 });
-    else if (p.pe >= .2) mid += glyph(p, { kind: "vide", r: 3.6, op: .5 });
-    else if (p.pf >= .2) mid += glyph(p, { kind: "plein", r: 3.4, op: .45 });
-    else if (!opts.hideCalm) calm += glyph(p);
-  }
-  return calm + mid + hot;
-}
-const legendHTML = (extra = "") => `<div class="legend">
-  <span><i class="dot v"></i>Vide: likely to run out of bikes</span>
-  <span><i class="dot p"></i>Plein: likely to run out of free docks</span>
-  <span><i class="dot v" style="opacity:.5;width:8px;height:8px"></i>Paler: 20 to 50% likely</span>
-  <span><i class="dot c"></i>No risk</span>${extra}
-  <span class="muted">Violet dashes: arrondissements. Letters and numbers: atlas squares.</span></div>`;
-
-/* tooltip */
-const tip = $("#tip");
-function showTip(e, html) { tip.innerHTML = html; tip.hidden = false; const x = Math.min(e.clientX + 14, innerWidth - 300); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
-function hideTip() { tip.hidden = true; }
-function bindMapHover(svg, byId, html, onPick) {
-  svg.addEventListener("mousemove", e => {
-    const t = e.target.closest(".stn"); if (!t) return hideTip();
-    const p = byId.get(+t.dataset.id); if (p) showTip(e, html(p));
-  });
-  svg.addEventListener("mouseleave", hideTip);
-  if (onPick) svg.addEventListener("click", e => { const t = e.target.closest(".stn"); if (t) onPick(+t.dataset.id); });
-}
-function hlSquareOn(svgId, la, lo) {
-  const svg = document.getElementById(svgId); if (!svg) return;
-  CLIP = "clip-" + svgId; svg.querySelector(".base").innerHTML = mapBase(la == null ? null : square(la, lo)).s;
-}
-function rowHover(tbody, byId, svgId) {
-  tbody.addEventListener("mouseover", e => { const tr = e.target.closest("tr[data-id]"); if (!tr) return; const p = byId.get(+tr.dataset.id); if (p) { hlSquareOn(svgId, p.la, p.lo); ring(svgId, p); } });
-  tbody.addEventListener("mouseleave", () => { hlSquareOn(svgId, null); ring(svgId, null); });
-}
-function ring(svgId, p) {
-  const svg = document.getElementById(svgId); if (!svg) return;
-  svg.querySelectorAll(".focusring").forEach(n => n.remove());
-  if (!p) return;
-  const g = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-  g.setAttribute("class", "focusring"); g.setAttribute("cx", px(p.lo)); g.setAttribute("cy", py(p.la)); g.setAttribute("r", 11);
-  g.setAttribute("fill", "none"); g.setAttribute("stroke", "var(--action)"); g.setAttribute("stroke-width", 2.5);
-  svg.querySelector(".lay").appendChild(g);
-}
-
-/* ---------- shell chips + wireframe strip ---------- */
-function chips() {
-  const llm = S.llm === "mistral" ? `<span class="chip">${icon("check", 14)}Mistral Large 4</span>`
-    : S.llm === "openai" ? `<span class="chip warn" title="No Mistral key: OpenAI gpt-4.1 stands in">${icon("warn", 14)}gpt-4.1 stand-in</span>`
-    : `<span class="chip warn">${icon("warn", 14)}No model: greedy</span>`;
-  const tr = S.trace === "on" ? `<span class="chip ok">${icon("check", 14)}Langfuse on</span>` : `<span class="chip warn">${icon("warn", 14)}Langfuse off</span>`;
-  $("#chips").innerHTML = `<span class="chip opt">Timestral-123M</span><span class="chip opt">${icon("db", 14)}ClickHouse</span>${llm}${tr}`;
-}
-const WF = {
-  live: [["live", "State", [["ok", "Feed up"], ["loading", "Forecasting"], ["down", "Feed down"]]]],
-  replay: [],
-  plan: [["plan", "State", [["empty", "No plan"], ["loading", "Asking"], ["proposed", "Proposed"], ["retried", "Retried"], ["failed", "Failed twice"], ["approved", "Approved"]]]],
-  eval: [], log: [],
-};
-function wf() {
-  const rows = [...(WF[S.tab] || []), ["llm", "Model", [["mistral", "Mistral"], ["openai", "OpenAI"], ["none", "No key"]]], ["trace", "Langfuse", [["on", "On"], ["off", "Off"]]]];
-  $("#wf").innerHTML = `<b>Wireframe only</b>` + rows.map(([k, lab, opts]) => `<span>${lab}</span><span class="seg" role="group" aria-label="${lab}">${opts.map(([v, t]) => `<button data-k="${k}" data-v="${v}" aria-pressed="${S[k] === v}">${t}</button>`).join("")}</span>`).join("")
-    + `<span class="note" title="Real data: backtest.json, replay.parquet, live run 5 Dec 05:04. Hatched or example items are stand-ins.">Real numbers; hatched or "example" = stand-in</span>`;
-}
-$("#wf").addEventListener("click", e => {
-  const b = e.target.closest("button[data-k]"); if (!b) return;
-  S[b.dataset.k] = b.dataset.v;
-  if (b.dataset.k === "llm" && b.dataset.v === "none" && ["retried", "failed"].includes(S.plan)) S.plan = "proposed";
-  render();
-});
-
-/* ---------- tabs ---------- */
-const tabs = [...document.querySelectorAll(".tab")];
-tabs.forEach(t => t.addEventListener("click", () => go(t.getAttribute("aria-controls"))));
-$(".tabs").addEventListener("keydown", e => {
-  const i = tabs.findIndex(t => t.getAttribute("aria-controls") === S.tab);
-  if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]; go(n.getAttribute("aria-controls")); n.focus(); }
-});
-function go(id) {
-  S.tab = id; if (id !== "replay") pause();
-  tabs.forEach(t => { const on = t.getAttribute("aria-controls") === id; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; });
-  document.querySelectorAll(".panel").forEach(p => p.hidden = p.id !== id);
-  try { history.replaceState(null, "", "#/" + id); } catch (_) {}
-  window.scrollTo(0, 0);
-  render();
-}
-
-/* ========== (a) LIVE NOW ========== */
-function renderLive() {
-  const el = $("#live"); setView(BOX);
-  if (!LV) { el.innerHTML = `<div class="call err">${icon("x")}No live data was embedded.</div>`; return; }
-  const m = LV.meta, pts = LV.points;
-  const asOf = m.as_of.slice(11, 16), origin = m.origin.slice(11, 16), end = hhmm(origin, 60);
-  const vide = pts.filter(p => p.pe >= .5), plein = pts.filter(p => p.pf >= .5);
-  const videNew = vide.filter(p => p.b > 0).length, pleinNew = plein.filter(p => p.d > 0).length;
-  const prov = `<div class="prov"><b>Readings as of ${asOf}</b>, Paris open data copy of the Velib' feed (about 40 min behind the stations; the official feed refused us, HTTP 403).<br>
-    Forecast made for ${origin} to ${hhmm(origin, 120)}, ${fmt(m.forecast_stations)} stations. History ends ${m.history_end.slice(11, 16)} last night; the ${Math.round(m.gap_slots / 4)} h gap counts as unknown, not as zero.</div>`;
-  if (S.live === "down") {
-    el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, now</h1><p class="lead">No live forecast right now.</p></div></div>
-    <div class="grid"><div class="sheet"><div class="body" style="padding:28px">
-      <div class="call err">${icon("x")}<div><b>The live feed did not answer.</b> Velib' station feed: HTTP 403. Paris open data copy: timed out after 30 s.<br>We show nothing rather than old numbers dressed as live.</div></div>
-      <div style="display:flex;gap:10px;margin-top:16px"><button class="btn">Try again</button><button class="btn ghost" data-go="replay">Watch last week's replay instead</button></div>
-      <p class="approx">Last successful forecast: 05:04, 23 min ago. Its map is not shown because it is stale.</p></div></div>
-      <div class="sheet"><header><h2>What still works</h2></header><div class="body"><p class="sub" style="margin-top:0">Replay, plans and evaluation read the stored week in ClickHouse and do not need the feed.</p></div></div></div>`;
-    el.querySelector("[data-go]").onclick = () => go("replay");
-    return;
-  }
-  if (S.live === "loading") {
-    el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, ${asOf}</h1><p class="lead">Forecasting ${fmt(m.forecast_stations)} stations on the laptop CPU<span class="muted">, about 40 s</span></p>
-      <p class="sub">Step 2 of 3: feed read (${fmt(m.feed_stations)} stations open) and added to ClickHouse. Timestral is running. Risks appear next.</p></div>${prov}</div>
-      <div class="grid"><div class="sheet"><div class="mapwrap">${svgMap("m-live", "", null, "Map, loading")}</div>${legendHTML()}</div>
-      <div class="stack"><div class="sheet"><header><h2>Vide: next to run out of bikes</h2></header><div class="body">${skelRows(6)}</div></div>
-      <div class="sheet"><header><h2>Plein: next to run out of docks</h2></header><div class="body">${skelRows(6)}</div></div></div></div>`;
-    return;
-  }
-  const quiet = videNew === 0 && pleinNew === 0;
-  el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, ${asOf}. Next hour, to ${end}:</h1>
-      <div class="pair" style="margin-top:8px">
-        <div class="big"><i class="dot v" style="width:16px;height:16px"></i><span class="v">${vide.length}</span><span class="l">stations likely without bikes</span></div>
-        <div class="big"><i class="dot p" style="width:16px;height:16px;border-width:3.5px"></i><span class="v">${plein.length}</span><span class="l">stations likely without free docks</span></div>
-      </div>
-      <p class="sub">${quiet ? `All of them are already empty or full now. No other station is likely to tip before ${end}: at 5 am the city is asleep.` : `${videNew} not yet empty, ${pleinNew} not yet full.`}</p></div>${prov}</div>
-    <div class="grid">
-      <div class="sheet"><div class="mapwrap">${svgMap("m-live", stationLayers(pts), null, "Map of Paris with Vide and Plein stations")}</div>${legendHTML()}</div>
-      <div class="stack">
-        <div class="sheet"><header><h2><i class="dot v"></i> Vide: next to run out of bikes</h2></header><div class="body">${riskTable(pts, "pe", 5)}</div></div>
-        <div class="sheet"><header><h2><i class="dot p"></i> Plein: next to run out of docks</h2></header><div class="body">${riskTable(pts, "pf", 5)}</div></div>
-      </div></div>`;
-  const byId = new Map(pts.map(p => [p.id, p]));
-  bindMapHover($("#m-live"), byId, liveTip);
-  el.querySelectorAll("tbody").forEach(tb => rowHover(tb, byId, "m-live"));
-}
-function liveTip(p) {
-  return `${sqChip(p.la, p.lo)} <b>${esc(p.n)}</b><br>Now: ${p.b} bikes, ${p.d} free docks<br>In 60 min: ${Math.round(p.q10)} to ${Math.round(p.q90)} bikes, most likely ${Math.round(p.q50)}<br>Chance of no bikes: ${pct(p.pe)} · no docks: ${pct(p.pf)}`;
-}
-function rng(a, b, unit) { a = Math.max(0, Math.round(a)); b = Math.max(0, Math.round(b)); return a === b ? `${a} ${unit}` : `${a} to ${b} ${unit}`; }
-function riskTable(pts, key, n) {
-  const have = p => key === "pe" ? p.b : p.d;
-  const already = pts.filter(p => have(p) === 0).length;
-  const rows = pts.filter(p => have(p) > 0).sort((a, b) => b[key] - a[key] || have(a) - have(b)).slice(0, n);
-  const unit = key === "pe" ? "bikes" : "docks";
-  const odd = key === "pf" ? pts.filter(p => p.d === 0 && p.pf < .5).length : 0;
-  const note = odd ? ` ${odd} of them hold fewer bikes than their usual capacity (a dock out of use?), so the forecast does not count them as full.` : "";
-  return `<p class="muted" style="margin:0 0 4px;font-size:.78rem"><b style="color:var(--ink)">${already} already ${key === "pe" ? "empty" : "with no free dock"}.</b>${note} Not yet, closest to it:</p>
-    <table><colgroup><col style="width:52px"><col><col style="width:62px"><col style="width:104px"><col style="width:62px"></colgroup>
-    <thead><tr><th>Square</th><th>Station</th><th class="n">${unit} now</th><th class="n">in 60 min</th><th class="n">chance</th></tr></thead><tbody>` +
-    rows.map(p => `<tr class="pick" data-id="${p.id}"><td>${sqChip(p.la, p.lo)}</td><td class="name" title="${esc(p.n)}">${esc(p.n)}</td>
-    <td class="n">${have(p)}</td>
-    <td class="n range">${key === "pe" ? rng(p.q10, p.q90, unit) : rng(p.cap - p.q90, p.cap - p.q10, unit)}</td>
-    <td class="n pct">${pct(p[key])}</td></tr>`).join("") + `</tbody></table>`;
-}
-const skelRows = n => Array.from({ length: n }, () => `<div class="skel" style="height:22px;margin:8px 0"></div>`).join("");
-
-/* ========== (b) REPLAY ========== */
-let timer = null;
-function play() { if (S.step >= 8) S.step = 0; S.playing = true; clearInterval(timer); timer = setInterval(() => { if (S.step < 8) { S.step++; renderReplay(true); } else pause(); }, 900); renderReplay(true); }
-function pause() { S.playing = false; clearInterval(timer); if (S.tab === "replay") renderReplay(true); }
-function renderReplay(partial) {
-  const el = $("#replay"); setView(BOX);
-  const per = EV.per_origin[S.moment], embedded = S.moment === 8;
-  const step = S.step, clock = hhmm("07:00", step * 15), revealed = step >= 4;
-  const flagged = R.points.filter(p => p.f).sort((a, b) => b.pe - a.pe);
-  const hitsSoFar = flagged.filter(p => p.ze && p.ze <= Math.min(step, 4)).length;
-  const phase = step === 0 ? "Forecast made at 07:00. Outcome hidden." : step < 4 ? `Watching: ${hitsSoFar} of 30 flagged at zero so far` : step === 4 ? "08:00: result revealed" : "After the hour: the forecast band keeps going to 09:00";
-  const head = !embedded
-    ? `<p class="lead">${momentLabel(S.moment)}: ${per.hits.timestral} of 30 flagged stations really ran out within the hour.</p><p class="sub">Fewest bikes now: ${per.hits.persistence} of 30 · same time last week: ${per.hits.seasonal_week} · random: ${per.hits.random}. This wireframe embeds the map for Mon 30 Nov, 07:00 only.</p>`
-    : revealed
-      ? `<p class="lead"><span class="v">${R.hits}</span> of 30 flagged stations really ran out of bikes by 08:00.</p><p class="sub">Picking the 30 with the fewest bikes would have caught ${per.hits.persistence}; a random 30, ${per.hits.random}. ${R.positives} stations ran out in all; 30 flags cannot catch every one.</p>`
-      : `<p class="lead">30 stations flagged at 07:00. Result at 08:00.</p><p class="sub">Press play or drag the time. Flags were fixed before anything below happened; the outcome comes from the recorded tape.</p>`;
-  const strip = `<div class="moments" role="group" aria-label="Forecast moment"><div class="muted" style="font-size:.7rem;max-width:9ch;line-height:1.2;align-self:center">Moment of the week</div>${DAYS.map((d, di) => `<div class="day"><div class="dl">${d}</div><div class="cols">${TIMES.map((t, ti) => { const i = di * 4 + ti, h = EV.per_origin[i].hits.timestral; return `<button class="mbtn" aria-pressed="${i === S.moment}" data-m="${i}" title="${momentLabel(i)}: ${h} of 30" aria-label="${momentLabel(i)}, ${h} of 30 hits"><i style="height:${Math.max(4, h / 30 * 40)}px"></i></button>`; }).join("")}</div></div>`).join("")}
-    </div>`;
-  const scrub = `<div class="scrub"><button class="btn sm" id="pl" aria-label="${S.playing ? "Pause" : "Play"} replay">${icon(S.playing ? "pause" : "play", 14)}${S.playing ? "Pause" : "Play"}</button>
-    <span class="clock" aria-live="polite">${clock}</span><div style="flex:1"><input type="range" id="sc" min="0" max="8" step="1" value="${step}" aria-label="Time after the forecast"${embedded ? "" : " disabled"}>
-    <div class="ticks"><span>07:00 forecast</span><span>07:30</span><span>08:00 result</span><span>08:30</span><span>09:00</span></div></div><span class="phase">${phase}</span></div>`;
-  if (!partial) {
-    el.innerHTML = `<div class="sheet rtop" style="margin-top:6px">${strip}${scrub}</div><div class="head" id="rh"><div>${head}</div></div>
-      <div class="grid"><div class="sheet"><div class="mapwrap" id="rmap"></div><div id="rleg"></div></div>
-      <div class="stack"><div class="sheet"><header><h2>The 30 flagged at 07:00</h2><span class="hint">bikes now, forecast range, outcome; click for the band</span></header><div class="body" style="max-height:262px;overflow:auto;padding-top:4px" id="rtab"></div></div>
-      <div class="sheet"><header><h2 id="bt"></h2></header><div class="body" id="band"></div></div></div></div>`;
-    el.querySelectorAll(".mbtn").forEach(b => b.onclick = () => { S.moment = +b.dataset.m; S.step = S.moment === 8 ? S.step : 4; pause(); renderReplay(); });
-  } else {
-    $("#rh").innerHTML = `<div>${head}</div>`;
-    el.querySelector(".scrub").outerHTML = scrub;
-  }
-  $("#pl").onclick = () => S.playing ? pause() : play();
-  $("#sc").oninput = e => { S.step = +e.target.value; pause(); };
-  if (!S.sel || !R.bands[S.sel]) S.sel = flagged[0].id;
-  // map: flagged rings; stations at zero so far get an ink centre
-  let lay = stationLayers(R.points, {});
-  for (const p of R.points) if (p.ze && p.ze <= step && (p.f || revealed)) lay += `<circle class="stn" data-id="${p.id}" cx="${px(p.lo)}" cy="${py(p.la)}" r="${p.f ? 3.4 : 2.6}" fill="var(--ink)"/>`;
-  for (const p of flagged) lay += `<circle class="stn" data-id="${p.id}" cx="${px(p.lo)}" cy="${py(p.la)}" r="8.5" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
-  const sel = R.points.find(p => p.id === S.sel);
-  $("#rmap").innerHTML = embedded ? svgMap("m-rep", lay, sel ? square(sel.la, sel.lo) : null, "Replay map")
-    : `<div style="display:grid;place-items:center;height:420px;color:var(--ink-3)">Map data embedded for Mon 30 Nov, 07:00 only.</div>`;
-  $("#rleg").innerHTML = legendHTML(`<span><i class="dot ring"></i>Flagged for the dispatcher</span><span><i class="dot k"></i>Really hit zero bikes${revealed ? "" : " (flagged only, until 08:00)"}</span>`);
-  const byId = new Map(R.points.map(p => [p.id, p]));
-  if (embedded) { if (sel) ring("m-rep", sel); bindMapHover($("#m-rep"), byId, p => replayTip(p, step), id => { if (R.bands[id]) { S.sel = id; renderReplay(true); } }); }
-  // table
-  $("#rtab").innerHTML = `<table><colgroup><col style="width:46px"><col><col style="width:52px"><col style="width:76px"><col style="width:128px"></colgroup><thead><tr><th>Sq.</th><th>Station</th><th class="n">07:00</th><th class="n">08:00 fcst</th><th>outcome</th></tr></thead><tbody>` +
-    flagged.map(p => { const b = R.bands[p.id]; const st = p.ze && p.ze <= Math.min(step, 4) ? `<span class="st">${icon("check", 14)}empty by ${hhmm("07:00", p.ze * 15)}</span>` : revealed ? `<span class="st muted">${icon("x", 14)}did not</span>` : `<span class="muted">watching</span>`;
-      return `<tr class="pick${p.id === S.sel ? " sel" : ""}" data-id="${p.id}" tabindex="0"><td>${sqChip(p.la, p.lo)}</td><td class="name" title="${esc(p.n)}">${esc(p.n)}</td><td class="n">${p.b}</td>
-      <td class="n range">${b ? `${Math.round(b.q10[3])} to ${Math.round(b.q90[3])}` : ""}</td><td>${st}</td></tr>`; }).join("") + `</tbody></table>`;
-  const tb = $("#rtab tbody");
-  tb.onclick = e => { const tr = e.target.closest("tr[data-id]"); if (tr) { S.sel = +tr.dataset.id; renderReplay(true); } };
-  tb.onkeydown = e => { if (e.key === "Enter") { const tr = e.target.closest("tr[data-id]"); if (tr) { S.sel = +tr.dataset.id; renderReplay(true); } } };
-  if (embedded) rowHover(tb, byId, "m-rep");
-  // band chart
-  const p = byId.get(S.sel);
-  $("#bt").innerHTML = `${sqChip(p.la, p.lo)} ${esc(p.n)}: bikes, forecast against what happened`;
-  $("#band").innerHTML = bandChart(R.bands[S.sel], step) + `<p class="cap">Line: what really happened, shown up to ${clock}. The shaded range held the real count 78% of the time last week.</p>`;
-}
-function replayTip(p, step) {
-  const out = p.ze && p.ze <= step && (p.f || step >= 4) ? `<br><b>Empty by ${hhmm("07:00", p.ze * 15)}</b>` : "";
-  return `${sqChip(p.la, p.lo)} <b>${esc(p.n)}</b><br>07:00: ${p.b} bikes of ${p.cap}<br>Chance of no bikes within the hour: ${pct(p.pe)}${p.f ? "<br>Flagged for the dispatcher" : ""}${out}`;
-}
-function bandChart(b, step) {
-  const W = 560, H = 176, L = 34, Rr = 12, T = 12, B = 24;
-  const n = 16, x = i => L + (W - L - Rr) * i / (n - 1);
-  const top = Math.max(6, b.cap || 0, ...b.q90, ...b.past.filter(v => v != null), ...b.actual.filter(v => v != null));
-  const y = v => T + (H - T - B) * (1 - v / top);
-  const fx = k => x(7 + k + 1); // forecast step k (0..7) sits at slot end 07:15 + 15k
-  let s = "";
-  const ticksY = [0, Math.round(top / 2), Math.round(top)];
-  ticksY.forEach(v => { s += `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="${v === 0 ? "var(--vide)" : "#e7e9ee"}" stroke-width="${v === 0 ? 1.5 : 1}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6a7180" class="tab-num">${v}</text>`; });
-  s += `<text x="${L + 4}" y="${y(0) - 5}" font-size="11" font-weight="600" fill="var(--vide)">no bikes</text>`;
-  if (b.cap && b.cap <= top) s += `<line x1="${L}" x2="${W - Rr}" y1="${y(b.cap)}" y2="${y(b.cap)}" stroke="var(--plein)" stroke-width="1.5"/><text x="${W - Rr}" y="${y(b.cap) + 13}" text-anchor="end" font-size="11" font-weight="600" fill="var(--plein)">full: no free dock (${b.cap})</text>`;
-  const band = b.q90.map((v, k) => `${fx(k)},${y(v)}`).join(" ") + " " + b.q10.map((v, k) => `${fx(k)},${y(v)}`).reverse().join(" ");
-  s += `<polygon points="${x(7)},${y(b.past[7])} ${band}" fill="var(--vide-wash)" />`;
-  s += `<polyline points="${x(7)},${y(b.past[7])} ${b.q50.map((v, k) => `${fx(k)},${y(v)}`).join(" ")}" fill="none" stroke="var(--vide)" stroke-width="2" stroke-dasharray="4 3"/>`;
-  s += `<line x1="${x(7)}" x2="${x(7)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="1"/><text x="${x(7) + 4}" y="${T + 9}" font-size="11" font-weight="700" fill="var(--ink)">07:00 forecast</text>`;
-  const past = b.past.map((v, i) => v == null ? null : `${x(i)},${y(v)}`).filter(Boolean).join(" ");
-  s += `<polyline points="${past}" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
-  const shown = b.actual.slice(0, step).map((v, k) => v == null ? null : `${fx(k)},${y(v)}`).filter(Boolean);
-  if (shown.length) s += `<polyline points="${x(7)},${y(b.past[7])} ${shown.join(" ")}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
-  if (step) { const k = Math.min(step, 8) - 1, v = b.actual[k]; if (v != null) s += `<circle cx="${fx(k)}" cy="${y(v)}" r="4.5" fill="var(--ink)" stroke="#fff" stroke-width="2"/>`; }
-  ["05:15", "06:00", "07:00", "08:00", "09:00"].forEach(t => { const i = { "05:15": 0, "06:00": 3, "07:00": 7, "08:00": 11, "09:00": 15 }[t]; s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#6a7180">${t}</text>`; });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Forecast band and actual bikes">${s}</svg>
-    <div class="legend" style="padding:0"><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--ink)" stroke-width="2.5"/></svg>Real bikes</span><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--vide)" stroke-width="2" stroke-dasharray="4 3"/></svg>Forecast, middle</span><span><svg width="22" height="10"><rect width="22" height="10" fill="var(--vide-wash)"/></svg>Forecast, likely range</span></div>`;
-}
-
-/* ========== (c) PLAN AND APPROVE ========== */
-const PLAN_ID = "a41f09c2";
-function renderPlan() {
-  const el = $("#plan"), moves = R.moves, tr = R.trucks;
-  const model = S.llm === "mistral" ? "Mistral Large 4" : S.llm === "openai" ? "gpt-4.1 (OpenAI, test stand-in for Mistral)" : "No model: greedy rule";
-  const ctx = `<p class="sub" style="margin-top:4px;max-width:none">Mon 30 Nov, 07:00 (replay). Code found <b>${R.candidates} legal moves</b> (a donor with spare bikes within 1.5 km); the model may only pick from them. Budget: 2 trucks, 3 stops each.</p>`;
-  const stopIdx = new Map(); tr.forEach(t => t.stops.forEach((s, i) => stopIdx.set(s.move_id, [t.truck, i + 1])));
-  const byId = new Map(R.points.map(p => [p.id, p]));
-  const ends = R.moves.flatMap(m => [[m.from_lat, m.from_lon], [m.to_lat, m.to_lon]]);
-  const la = ends.map(e => e[0]), lo = ends.map(e => e[1]);
-  setView({ lo0: Math.min(...lo) - .018, lo1: Math.max(...lo) + .018, la0: Math.min(...la) - .012, la1: Math.max(...la) + .012 });
-  const showMoves = ["proposed", "retried", "approved"].includes(S.plan) || (S.llm === "none" && S.plan !== "empty" && S.plan !== "loading");
-  let lay = stationLayers(R.points, { hideCalm: false });
-  if (showMoves) for (const m of moves) {
-    const [t, i] = stopIdx.get(m.move_id) || [1, 0];
-    const x1 = px(m.from_lon), y1 = py(m.from_lat), x2 = px(m.to_lon), y2 = py(m.to_lat);
-    lay += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--action)" stroke-width="3" stroke-linecap="round"/>`;
-    lay += `<circle cx="${x1}" cy="${y1}" r="4" fill="#fff" stroke="var(--action)" stroke-width="2"/>`;
-    lay += `<g><circle cx="${x2}" cy="${y2}" r="12" fill="${t === 1 ? "var(--action)" : "#fff"}" stroke="var(--action)" stroke-width="2"/><text x="${x2}" y="${y2 + 4.5}" text-anchor="middle" font-size="13" font-weight="800" fill="${t === 1 ? "#fff" : "var(--action)"}">${i}</text></g>`;
-  }
-  if (S.plan === "loading") for (const m of moves) lay += `<line x1="${px(m.from_lon)}" y1="${py(m.from_lat)}" x2="${px(m.to_lon)}" y2="${py(m.to_lat)}" stroke="var(--action)" stroke-opacity=".25" stroke-width="2"/>`;
-  const zoomNote = `<p class="approx" style="padding:0 16px 12px">Zoomed to the plan's atlas squares. Numbers: stop order; truck 1 filled, truck 2 outlined. Small ring: the donor.</p>`;
-  el.innerHTML = `<div class="head"><div>${planHead()}${ctx}</div></div>
-    <div class="grid plang"><div class="sheet"><div class="mapwrap">${svgMap("m-plan", lay, null, "Plan map")}</div>${legendHTML(`<span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--action)" stroke-width="3"/></svg>Truck move, donor to station</span>`)}${zoomNote}</div>
-    <div class="stack">${planPanel(model)}</div></div>`;
-  bindMapHover($("#m-plan"), byId, p => replayTip(p, 0));
-  const ap = $("#approve"); if (ap) {
-    const name = $("#who"), phrase = $("#phrase");
-    const check = () => { ap.disabled = !(name.value.trim() && phrase.value.trim() === `approve ${PLAN_ID}`); };
-    name.oninput = phrase.oninput = check; check();
-    ap.onclick = () => { S.plan = "approved"; render(); };
-  }
-  el.querySelectorAll("[data-plan]").forEach(b => b.onclick = () => { S.plan = b.dataset.plan; render(); });
-}
-function planHead() {
-  const s = R.sim;
-  if (S.plan === "approved") return `<p class="lead">Approved and sent as a dry run. On the recorded tape, empty minutes at the six stations drop from <span class="v">${s.empty_min_without}</span> to <span class="v">${s.empty_min_with}</span>.</p>`;
-  if (S.plan === "empty") return `<p class="lead">No plan yet for 07:00. Six stations need bikes in the next 30 to 75 minutes.</p>`;
-  if (S.plan === "loading") return `<p class="lead">Asking ${S.llm === "openai" ? "gpt-4.1" : "Mistral Large 4"} to choose from ${R.candidates} legal moves.</p>`;
-  if (S.plan === "failed") return `<p class="lead">No plan to approve: the model's answer failed the checks twice.</p>`;
-  return `<p class="lead">6 moves, 24 bikes, 2 trucks. Waiting for a person to approve.</p>`;
-}
-function planPanel(model) {
-  const s = R.sim, T = S.trace === "on";
-  const traceLink = T ? `<a class="link" style="white-space:nowrap;font-size:.84rem" href="#" onclick="return false">${icon("ext", 14)}Langfuse trace</a>` : `<span class="st" style="color:var(--warn-ink)">${icon("warn", 14)}Not traced: Langfuse is off</span>`;
-  if (S.plan === "empty") return `<div class="sheet"><header><h2>Plan</h2></header><div class="body">
-    <p style="margin:0 0 12px">The model picks moves from the ${R.candidates} that code already proved possible, then explains. A validator re-checks every number. Nothing moves until a person approves.</p>
-    <button class="btn" data-plan="loading">Ask the agent for a plan</button>
-    ${S.llm === "none" ? `<p class="approx">No model key is set, so this button returns the greedy plan, labelled as such.</p>` : ""}</div></div>`;
-  if (S.plan === "loading") return `<div class="sheet"><header><h2>Plan</h2><span class="hint">usually 5 to 15 s</span></header><div class="body">
-    <div class="call info">${icon("info")}<div>Sent ${R.candidates} legal moves to <b>${model}</b>. ${T ? "Trace opened in Langfuse." : "Tracing is off."}</div></div>
-    ${skelRows(5)}<button class="btn ghost sm" data-plan="empty" style="margin-top:8px">Cancel</button></div></div>`;
-  if (S.plan === "failed" && S.llm !== "none") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp inv">invalid ×2</span></header><div class="body">
-    <div class="call err">${icon("x")}<div><b>Rejected twice by the validator.</b><br>1st answer: move m31 does not exist (the model invented it).<br>2nd answer: 7 stops, the budget is 6.<br>Both answers are in the action log as <i>invalid</i>${T ? ", with their traces" : ""}.</div></div>
-    <div style="display:flex;gap:10px;margin-top:12px"><button class="btn" data-plan="loading">Ask again</button><button class="btn ghost" data-plan="proposed">Use the greedy plan instead</button></div>
-    <p class="approx">The greedy plan is code only: highest risk first, nearest donor. It is labelled as greedy everywhere it appears.</p></div></div>`;
-  const retried = S.plan === "retried" && S.llm !== "none" ? `<div class="call warn">${icon("warn")}<div><b>First answer rejected, second one passed.</b> Move m31 does not exist; the model was told why and answered again.</div></div>` : "";
-  const rationale = S.llm === "none"
-    ? `<p style="margin:0">Greedy rule, no language model: highest chance of running out first, nearest donor, each station served once.</p>`
-    : `<p style="margin:0;font-size:.82rem;line-height:1.35">Porte de Ménilmontant and Duhamel - André Gide are likely to be empty by 07:30, so each truck starts there. The donors are all within 810 m and keep at least 4 bikes for two hours. Forecasts this early in the morning are uncertain; Adolphe Pinard may hold until after 08:00.</p><p class="approx" style="margin-top:2px">Example text for the wireframe; the app shows the model's own words.</p>`;
-  const routes = R.trucks.map(t => `<div class="route"><h3>Truck ${t.truck}<span class="muted" style="font-weight:500;font-size:.74rem">${t.stops.reduce((a, s) => a + s.bikes, 0)} bikes, ${(t.stops.reduce((a, s) => a + s.distance_m, 0) / 1000).toFixed(1)} km of moves</span></h3>
-    <table class="rt"><colgroup><col style="width:34px"><col><col><col style="width:46px"><col style="width:66px"></colgroup><thead><tr><th>#</th><th>From (donor)</th><th>To (at risk)</th><th class="n">bikes</th><th class="n">leave by</th></tr></thead><tbody>` +
-    t.stops.map((st, i) => { const m = R.moves.find(x => x.move_id === st.move_id); return `<tr><td><span class="stopn${t.truck === 2 ? " t2" : ""}">${i + 1}</span></td><td class="name" title="${esc(st.from)}">${sqChip(m.from_lat, m.from_lon)} ${esc(st.from)}</td><td class="name" title="${esc(st.to)}">${sqChip(m.to_lat, m.to_lon)} ${esc(st.to)}</td><td class="n">${st.bikes}</td><td class="n"><b>${st.leave_by}</b></td></tr>`; }).join("") +
-    `</tbody></table></div>`).join("");
-  const verdict = `<p class="st" style="color:var(--ok);margin:8px 0 0;white-space:normal">${icon("check", 15)}Validator: 6 of 6 moves legal, no station twice, no donor overdrawn.</p>`;
-  const approve = S.plan === "approved"
-    ? `<div class="sheet"><header><h2>Decision</h2><span class="stamp ok">approved</span><span class="stamp dry">dry run sent</span></header><div class="body">
-      <p style="margin:0 0 10px;font-size:.86rem">Approved by <b>dispatcher-1</b> at 07:02. Dry run: 6 moves, 24 bikes recorded in ClickHouse, nothing sent to a truck.</p>
-      <h2 style="font-size:.9rem;margin:6px 0 8px">What would these moves have changed? Same recorded two hours, with and without.</h2>
-      <div class="whatif">
-        <div class="wi"><div class="v">${s.empty_min_without} <small>to</small> ${s.empty_min_with}</div><div class="l"><i class="dot v"></i> minutes with no bikes, 6 stations</div></div>
-        <div class="wi"><div class="v">${s.full_min_without} <small>to</small> ${s.full_min_with}</div><div class="l"><i class="dot p"></i> minutes with no free dock</div></div>
-        <div class="wi"><div class="v">${s.donors_emptied_min}</div><div class="l">donor minutes emptied by the plan</div></div></div>
-      <div class="legend" style="padding:10px 0 0"><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="#9aa1ad" stroke-width="2"/></svg>Real bikes, 07:00 to 09:00</span><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--action)" stroke-width="2.5"/></svg>With the plan</span><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--vide)" stroke-width="1"/></svg>No bikes</span></div>
-      <div class="multi">${R.moves.map(m => miniWhatIf(m)).join("")}</div>
-      <p class="approx">Approximation: a delivery shifts the station's recorded curve by the bikes delivered. It ignores riders who would have taken them, so it counts minutes, not trips.</p></div></div>`
-    : `<div class="sheet"><header><h2>Decision</h2><span class="hint">nothing moves without a person</span></header><div class="body" style="padding-top:8px">
-      <div style="display:grid;grid-template-columns:.8fr 1fr auto auto;gap:8px;align-items:end">
-        <label class="field">Your name<input id="who" placeholder="dispatcher-1" autocomplete="off"></label>
-        <label class="field">Type: approve ${PLAN_ID}<input id="phrase" placeholder="approve ${PLAN_ID}" autocomplete="off"></label>
-        <button class="btn" id="approve" disabled>Approve</button><button class="btn ghost">Reject</button></div>
-      <p class="approx" style="margin-top:6px">Approve sends a dry run only: it is logged, no truck receives it.</p></div></div>`;
-  const done = S.plan === "approved";
-  const routesBlock = done ? `<p class="muted" style="margin:8px 0 0;font-size:.8rem">Truck 1: ${R.trucks[0].stops.map(x => esc(x.to)).join(", ")}.<br>Truck 2: ${R.trucks[1].stops.map(x => esc(x.to)).join(", ")}.</p>` : routes;
-  return `<div class="sheet"><header><h2>Plan ${PLAN_ID}</h2>${done ? `<span class="stamp ok">approved</span>` : `<span class="stamp prop">proposed</span>`}${S.llm === "none" ? `<span class="chip warn">${icon("warn", 13)}greedy, no model</span>` : `<span class="hint">by ${model} · confidence medium</span>`}</header>
-    <div class="body">${retried}${done ? "" : rationale}${verdict}${routesBlock}
-    <div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px"><p class="approx" style="margin:0">Leave-by: wireframe estimate (12 km/h, 5 min margin) until the route planner lands.</p>${traceLink}</div></div></div>${approve}`;
-}
-function miniWhatIf(m) {
-  const c = R.curves[m.to_id], W = 150, H = 52, top = Math.max(6, ...c.with, ...c.without);
-  const x = i => 4 + (W - 8) * i / 7, y = v => 4 + (H - 12) * (1 - v / top);
-  const line = (a, col, w, dash) => `<polyline points="${a.map((v, i) => `${x(i)},${y(v)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
-  return `<figure><figcaption title="${esc(m.to_name)}">${esc(m.to_name)}</figcaption><svg viewBox="0 0 ${W} ${H}" width="100%" aria-label="with and without plan">
-    <line x1="4" x2="${W - 4}" y1="${y(0)}" y2="${y(0)}" stroke="var(--vide)" stroke-width="1"/>${line(c.without, "#9aa1ad", 2)}${line(c.with, "var(--action)", 2.5)}</svg></figure>`;
-}
-
-/* ========== (d) EVALUATION ========== */
-function renderEval() {
-  const bt = EV.backtest, al = bt.alert_budget.methods, ci = EV.precision_ci95;
-  const T = al.timestral.precision, P = al.persistence.precision;
-  const per = EV.per_origin, c = per[S.evalCase];
-  const noneMin = bt.what_if_greedy_plan.empty_min_without, greedyMin = bt.what_if_greedy_plan.empty_min_with;
-  $("#eval").innerHTML = `<div class="head"><div><p class="lead">Flagged stations really ran out <span class="v">${pct(T)}</span> of the time. Picking the emptiest stations managed ${pct(P)}.</p>
-    <p class="sub">Held-out week 28 Nov to 4 Dec 2026, after Timestral's release. 28 forecast moments, ${fmt(bt.stations)} stations. Rules written before the first run (PROTOCOL.md, sha256 ${bt.protocol_sha256.slice(0, 8)}).</p></div>
-    <div class="prov"><span class="pill">${icon("check", 14)}Pass line met</span><br>Precision above "fewest bikes now" <b>and</b> 60-minute error at most 0.9 of it. Measured: ${pct(T)} vs ${pct(P)}, error ratio ${bt.mae60_ratio_vs_persistence} (95% interval ${EV.mae60_ratio_ci95.join(" to ")}).</div></div>
-  <div class="evalgrid">
-    <div class="sheet"><header><h2>Flags that really ran out</h2><span class="hint">top 30 per moment, 840 flags</span></header><div class="body">${precisionChart(al, ci)}
-      <p class="cap">Lines: 95% interval, resampling the 28 moments 4,000 times. Timestral beats "fewest bikes now" by ${Math.round((T - P) * 100)} points (interval ${EV.precision_diff_vs_persistence_ci95.map(v => Math.round(v * 100)).join(" to ")}).</p></div></div>
-    <div class="sheet"><header><h2>Forecast error by time ahead</h2><span class="hint">bikes, average miss</span></header><div class="body">${maeChart(bt.mae_by_horizon_min)}
-      <p class="cap">At 60 minutes Timestral misses by ${bt.mae_by_horizon_min.timestral[3]} bikes, "bikes stay the same" by ${bt.mae_by_horizon_min.persistence[3]}.</p></div></div>
-    <div class="sheet"><header><h2>Does "60% likely" mean 60%?</h2></header><div class="body">${calibChart(EV.calibration)}
-      <p class="cap">Dots under the diagonal would be overconfident. These sit above it: the forecast is cautious. When it says 25%, 39% ran out. Its likely range held the real count ${pct(bt.coverage_q10_q90)} of the time (aim: 80%).</p></div></div>
-    <div class="sheet wide"><header><h2>Does the agent help? Minutes with no bikes at the stations it touched</h2><span class="hint">all 28 moments, recorded tape</span></header><div class="body">${armChart(noneMin, greedyMin)}
-      <p class="cap">No action and the greedy plan are measured. The LLM arm is the same replay with the model choosing; it has not run yet, so it is hatched with no number. Donor minutes emptied by the greedy plans: ${bt.what_if_greedy_plan.donors_emptied_min}.</p></div></div>
-    <div class="sheet"><header><h2>Inspect one moment</h2></header><div class="body">
-      <label class="field">Moment<select id="ec" style="height:38px;border:1px solid #b9bfca;border-radius:6px;padding:0 8px;background:#fff">${per.map((p, i) => `<option value="${i}"${i === S.evalCase ? " selected" : ""}>${momentLabel(i)}</option>`).join("")}</select></label>
-      <table style="margin-top:10px"><tbody>
-        <tr><td>Stations that ran out within the hour</td><td class="n">${c.positives}</td></tr>
-        <tr><td>Timestral flags that ran out</td><td class="n"><b>${c.hits.timestral} / 30</b></td></tr>
-        <tr><td>Fewest bikes now</td><td class="n">${c.hits.persistence} / 30</td></tr>
-        <tr><td>Same time last week</td><td class="n">${c.hits.seasonal_week} / 30</td></tr>
-        <tr><td>Random</td><td class="n">${c.hits.random} / 30</td></tr>
-        <tr><td>Empty minutes: none, greedy</td><td class="n">${c.empty_without}, ${c.empty_with}</td></tr>
-        <tr><td>LLM plan</td><td class="n muted">not run yet</td></tr></tbody></table>
-      <p class="cap">${c.moves} greedy moves, ${c.bikes} bikes. The build links each moment to its replay and its traces.</p></div></div>
-  </div>`;
-  $("#ec").onchange = e => { S.evalCase = +e.target.value; renderEval(); };
-}
-function precisionChart(al, ci) {
-  const rows = [["timestral", "Timestral forecast"], ["persistence", "Fewest bikes now"], ["seasonal_week", "Same time last week"], ["random", "Random 30"]];
-  const W = 420, rh = 40, L = 150, H = rows.length * rh + 22, x = v => L + (W - L - 46) * v / .7;
-  let s = [0, .2, .4, .6].map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 20}" stroke="#e7e9ee"/><text x="${x(v)}" y="${H - 5}" text-anchor="middle" font-size="11" fill="#6a7180">${v * 100}%</text>`).join("");
-  rows.forEach(([k, lab], i) => {
-    const y0 = i * rh + 8, v = al[k].precision, c = ci[k], hot = k === "timestral";
-    s += `<text x="${L - 10}" y="${y0 + 15}" text-anchor="end" font-size="13" font-weight="${hot ? 700 : 500}" fill="var(--ink)">${lab}</text>`;
-    s += `<path d="M${x(0)} ${y0 + 4}h${x(v) - x(0) - 4}a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-${x(v) - x(0) - 4}z" fill="${hot ? "var(--ink)" : "#b3b9c4"}"/>`;
-    s += `<line x1="${x(c[0])}" x2="${x(c[1])}" y1="${y0 + 12}" y2="${y0 + 12}" stroke="${hot ? "#fff" : "var(--ink-2)"}" stroke-width="1.5"/>`;
-    s += `<text x="${x(c[1]) + 6}" y="${y0 + 16}" font-size="13" font-weight="700" fill="var(--ink)">${pct(v)}</text>`;
-  });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Precision of top 30 flags by method">${s}</svg>`;
-}
-function maeChart(m) {
-  const W = 440, H = 210, L = 30, Rr = 150, T = 10, B = 24, x = i => L + (W - L - Rr) * i / 7, y = v => T + (H - T - B) * (1 - v / 6);
-  let s = [0, 2, 4, 6].map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="#e7e9ee"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6a7180">${v}</text>`).join("");
-  [0, 3, 7].forEach(i => s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#6a7180">${m.minutes[i]} min</text>`);
-  const ser = [["seasonal_week", "Last week", "#c3c8d1"], ["persistence", "Stay the same", "#8a919d"], ["timestral", "Timestral", "var(--ink)"]];
-  const ends = [];
-  ser.forEach(([k, lab, col]) => { const v = m[k]; s += `<polyline points="${v.map((a, i) => `${x(i)},${y(a)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="${k === "timestral" ? 2.5 : 2}" stroke-linejoin="round"/><circle cx="${x(7)}" cy="${y(v[7])}" r="4" fill="${col}" stroke="#fff" stroke-width="2"/>`; ends.push([y(v[7]), `${lab} ${v[7].toFixed(2)}`, k === "timestral"]); });
-  ends.sort((a, b) => a[0] - b[0]); let last = -99; ends.forEach(e => { const yy = Math.max(e[0], last + 15); last = yy; s += `<text x="${x(7) + 8}" y="${yy + 4}" font-size="11.5" font-weight="${e[2] ? 700 : 500}" fill="var(--ink)">${e[1]}</text>`; });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Mean absolute error by horizon">${s}</svg>`;
-}
-function calibChart(c) {
-  const W = 420, H = 210, L = 38, B = 26, T = 12, Rr = 22, x = v => L + (W - L - Rr) * v, y = v => T + (H - T - B) * (1 - v);
-  let s = [0, .5, 1].map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="#e7e9ee"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6a7180">${v * 100}%</text><text x="${x(v)}" y="${H - 6}" text-anchor="${v === 1 ? "end" : "middle"}" font-size="11" fill="#6a7180">${v * 100}%</text>`).join("");
-  s += `<line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="#b3b9c4" stroke-width="1.5"/><text x="${x(.7)}" y="${y(.6)}" font-size="11" fill="#6a7180" transform="rotate(-25.5 ${x(.7)} ${y(.6)})">forecast = reality</text>`;
-  c.forEach(b => { const small = b.n < 30; s += `<circle cx="${x(b.pred)}" cy="${y(b.obs)}" r="${small ? 4 : 4 + Math.min(5, Math.log10(b.n) * 1.4)}" fill="${small ? "#fff" : "var(--vide)"}" stroke="${small ? "var(--vide)" : "#fff"}" stroke-width="2"><title>Forecast ${pct(b.pred)}, observed ${pct(b.obs)}, ${fmt(b.n)} cases</title></circle>`; });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Calibration of chance of running out">${s}</svg><div class="legend" style="padding:0"><span><i class="dot v"></i>30 or more cases</span><span><i class="dot" style="border:2px solid var(--vide)"></i>fewer than 30</span><span class="muted">x: forecast chance · y: share that ran out</span></div>`;
-}
-function armChart(none, greedy) {
-  const W = 860, H = 150, L = 190, x = v => L + (W - L - 90) * v / 8000, rows = [["No action", none, "#b3b9c4"], ["Greedy plan (code only)", greedy, "var(--ink)"], ["LLM plan (Mistral Large 4)", null, "url(#hatch)"]];
-  let s = [0, 2000, 4000, 6000, 8000].map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 20}" stroke="#e7e9ee"/><text x="${x(v)}" y="${H - 5}" text-anchor="middle" font-size="11" fill="#6a7180">${fmt(v)}</text>`).join("");
-  rows.forEach(([lab, v, col], i) => {
-    const y0 = i * 42 + 6; s += `<text x="${L - 12}" y="${y0 + 17}" text-anchor="end" font-size="13" font-weight="600" fill="var(--ink)">${lab}</text>`;
-    if (v == null) { s += `<rect x="${x(0)}" y="${y0 + 4}" width="${x(3000) - x(0)}" height="20" fill="url(#hatch)" stroke="#b9bfca"/><text x="${x(3000) + 8}" y="${y0 + 18}" font-size="13" font-weight="600" fill="var(--ink-3)">not run yet: results/agent_eval.json</text>`; return; }
-    s += `<path d="M${x(0)} ${y0 + 4}h${Math.max(2, x(v) - x(0) - 4)}a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-${Math.max(2, x(v) - x(0) - 4)}z" fill="${col}"/><text x="${x(v) + 8}" y="${y0 + 18}" font-size="13" font-weight="700" fill="var(--ink)">${fmt(v)} min</text>`;
-  });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Empty minutes by arm">${s}</svg>`;
-}
-
-/* ========== (e) ACTION LOG ========== */
-const LOG = [
-  ["07:01:12", "a41f09c2", "proposed", "agent", "Mistral Large 4", "6 moves, 24 bikes", true],
-  ["07:01:09", "a41f09c2", "invalid", "guardrail", "Mistral Large 4", "unknown move m31; asked again", true],
-  ["07:02:40", "a41f09c2", "approved", "dispatcher-1", "", "typed \"approve a41f09c2\"", false],
-  ["07:02:41", "a41f09c2", "executed_dry_run", "system", "", "6 moves recorded, no truck sent", false],
-  ["12:00:33", "5c0e7b19", "proposed", "agent", "Mistral Large 4", "5 moves, 19 bikes", true],
-  ["12:03:02", "5c0e7b19", "rejected", "dispatcher-1", "", "\"Truck 2 is at the depot\"", false],
-  ["17:00:21", "e93d2a07", "invalid", "guardrail", "gpt-4.1 stand-in", "7 stops, budget is 6", true],
-  ["17:00:26", "e93d2a07", "invalid", "guardrail", "gpt-4.1 stand-in", "donor overdrawn: Davout - Volga", true],
-];
-const STAMP = { proposed: ["prop", "proposed"], invalid: ["inv", "invalid"], approved: ["ok", "approved"], rejected: ["no", "rejected"], executed_dry_run: ["dry", "dry run"] };
-function renderLog() {
-  const rows = LOG.slice().sort((a, b) => a[0] < b[0] ? -1 : 1).filter(r => S.logFilter === "all" || r[2] === S.logFilter);
-  const dry = LOG.filter(r => r[2] === "executed_dry_run").length;
-  $("#log").innerHTML = `<div class="head"><div><p class="lead">${LOG.length} events, ${dry} dry run, <span class="v">0</span> real truck moves.</p>
-    <p class="sub">Every proposal, check, decision and dry run, in order, from the ClickHouse table vp.action_log. Nothing is deleted: a rejected plan stays, stamped.</p></div></div>
-    <div class="sheet"><header><h2>Events</h2><span class="seg" role="group" aria-label="Filter events" style="margin-left:auto;display:inline-flex;gap:6px">${["all", "proposed", "invalid", "approved", "rejected", "executed_dry_run"].map(f => `<button class="btn ${S.logFilter === f ? "" : "ghost"} sm" data-f="${f}" aria-pressed="${S.logFilter === f}">${f === "all" ? "All" : STAMP[f][1]}</button>`).join("")}</span></header>
-    <div class="body"><table><thead><tr><th>Time (Mon 30 Nov)</th><th>Plan</th><th>Event</th><th>By</th><th>Model</th><th>Detail</th><th>Trace</th></tr></thead><tbody>${rows.map(r => `<tr><td class="n" style="text-align:left">${r[0]}</td><td><code>${r[1]}</code></td><td><span class="stamp ${STAMP[r[2]][0]}">${STAMP[r[2]][1]}</span></td><td>${r[3]}</td><td>${r[4] || `<span class="muted">none</span>`}</td><td>${esc(r[5])}</td><td>${r[6] ? (S.trace === "on" ? `<a class="link" href="#" onclick="return false">${icon("ext", 13)}Langfuse</a>` : `<span class="muted">not traced</span>`) : ""}</td></tr>`).join("") || `<tr><td colspan="7" class="muted" style="padding:20px">No ${STAMP[S.logFilter][1]} events yet.</td></tr>`}</tbody></table>
-    <p class="approx">Example rows written for the wireframe. The app reads Store.events() and links each agent event to its Langfuse trace.</p></div></div>`;
-  $("#log").querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.logFilter = b.dataset.f; renderLog(); });
-}
-
-/* ---------- render ---------- */
-function render() {
-  chips(); wf();
-  if (S.tab === "live") renderLive();
-  if (S.tab === "replay") renderReplay();
-  if (S.tab === "plan") renderPlan();
-  if (S.tab === "eval") renderEval();
-  if (S.tab === "log") renderLog();
-}
-const start = (location.hash || "#/live").replace(/^#\/?/, "");
-go(["live", "replay", "plan", "eval", "log"].includes(start) ? start : "live");
-</script>
+<script src="wireframe.js"></script>
 </body>
 </html>
