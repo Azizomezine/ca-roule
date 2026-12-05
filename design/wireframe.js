@@ -16,7 +16,7 @@ const fixture = t => `<span class="fixture" title="Wireframe stand-in, not real 
 
 const ORIGINS = RP.origins.map(o => o.origin);
 const MON = "2026-11-30 07:00:00+01:00", RETRIED = "2026-12-01 07:00:00+01:00", FAILED = "2026-12-04 07:00:00+01:00";
-const S = { tab: "replay", live: "ok", clock: "real", planOrigin: MON, decisions: {}, llm: "openai", trace: "on", plan: "proposed", step: 0, playing: false, sel: null,
+const S = { tab: "replay", live: "ok", clock: "real", planOrigin: MON, decisions: {}, proposals: [], cur: {}, inputs: {}, seq: 0, evalFrom: "", llm: "openai", trace: "on", plan: "ready", step: 0, playing: false, sel: null,
   oi: ORIGINS.indexOf(MON), showCalm: false, evalCase: ORIGINS.indexOf(MON), logFilter: "all", who: "", why: "" };
 
 /* ---------- atlas grid: the signature ---------- */
@@ -134,8 +134,8 @@ function chips() {
 }
 const WF = {
   live: [["live", "State", [["ok", "Feed up"], ["loading", "Forecasting"], ["down", "Feed down"]]], ["clock", "Clock", [["real", "Real"], ["example", "Example 05:10"]]]],
-  plan: [["plan", "State", [["empty", "No plan"], ["loading", "Asking"], ["nomoves", "No legal moves"], ["provider", "Provider error"], ["proposed", "Proposed"],
-    ["retried", "Retried"], ["failed", "Rejected twice"], ["rejected", "Human rejected"], ["approved", "Approved"]]]],
+  plan: [["plan", "State", [["ready", "Normal"], ["loading", "Asking"], ["nomoves", "No legal moves"], ["timeout", "Timeout"], ["http", "HTTP error"], ["tracing", "Tracing error"]]],
+    ["planOrigin", "Moment", [[MON, "Mon 07:00"], [RETRIED, "Tue 07:00, retried"], [FAILED, "Fri 07:00, fails twice"]]]],
 };
 function wf() {
   const rows = [...(WF[S.tab] || []), ["llm", "Model", [["openai", "OpenAI stand-in"], ["mistral", "Mistral key set"], ["none", "No key"]]], ["trace", "Langfuse", [["on", "On"], ["off", "Off"]]]];
@@ -143,7 +143,7 @@ function wf() {
 }
 $("#wf").addEventListener("click", e => {
   const b = e.target.closest("button[data-k]"); if (!b) return;
-  if (b.dataset.k === "plan") setPlanState(b.dataset.v); else S[b.dataset.k] = b.dataset.v;
+  S[b.dataset.k] = b.dataset.v; // review controls only switch views; they never write proposals, decisions or log rows
   render();
 });
 
@@ -177,18 +177,20 @@ function renderLive() {
   const leftMin = (endT - now) / 60000, expired = leftMin <= 0;
   const newV = pts.filter(p => p.b > 0 && p.pe >= .5), newP = pts.filter(p => p.d > 0 && p.pf >= .5);
   const empty = pts.filter(p => p.b === 0).length, full = pts.filter(p => p.d === 0 && p.b >= p.cap).length, fault = pts.filter(p => p.d === 0 && p.b < p.cap).length;
-  const example = S.clock !== "real" ? ` ${fixture("recorded example, clock set to 05:10")}` : "";
+  const exTag = S.clock !== "real" ? ` ${fixture("recorded example, clock set to 05:10")}` : "";
   const prov = `<div class="prov"><b>Feed snapshot ${asOf}, ${ago(ageMin)} old</b> (the feed itself runs about 40 min behind the stations). Paris open data copy of the Velib' feed; the official feed refused us, HTTP 403. Forecast window ${origin} to ${end}, ${expired ? `<b>expired ${ago(-leftMin)} ago</b>` : `<b>${Math.round(leftMin)} min left</b>`}. ${fmt(m.forecast_stations)} stations; the ${Math.round(m.gap_slots / 4)} h gap before it counts as unknown, not as zero.</div>`;
-  const reload = () => { S.live = "loading"; render(); setTimeout(() => { if (S.live === "loading") { S.live = "ok"; S.clock = "example"; render(); } }, 1600); };
+  const reload = () => { S.live = "loading"; S.clock = "real"; render(); setTimeout(() => { if (S.live === "loading") { S.live = "ok"; render(); } }, 1600); }; // a fresh fetch, judged on the real clock
+  const example = () => { S.live = "ok"; S.clock = "example"; render(); };
+  const exBtn = `<button class="btn ghost" data-ex>Show the recorded example (05:04)</button>`;
   if (S.live === "down") {
     el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, now</h1><p class="lead">No live forecast right now.</p></div></div>
     <div class="grid"><div class="sheet"><div class="body" style="padding:24px">
       <div class="call err">${icon("x")}<div><b>The live feed did not answer.</b> Velib' station feed: HTTP 403. Paris open data copy: timed out after 30 s.<br>We show nothing rather than old numbers dressed as live.</div></div>
-      <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn" id="retry">Try again</button><button class="btn ghost" data-go="replay">Watch last week's replay instead</button></div>
+      <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn" id="retry">Try again</button><button class="btn ghost" data-go="replay">Watch last week's replay instead</button>${exBtn}</div>
       <p class="approx">Last successful snapshot: ${asOf}. Its map is not shown because it is stale.</p></div></div>
       <div class="sheet"><header><h2>What still works</h2></header><div class="body"><p class="sub" style="margin-top:0">Replay, plans and evaluation read the stored week in ClickHouse and do not need the feed.</p></div></div></div>`;
     el.querySelector("[data-go]").onclick = () => go("replay");
-    $("#retry").onclick = reload;
+    $("#retry").onclick = reload; el.querySelector("[data-ex]").onclick = example;
     return;
   }
   if (S.live === "loading") {
@@ -203,13 +205,13 @@ function renderLive() {
     el.innerHTML = `<div class="head"><div><h1>Saturday 5 December, ${now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" })}</h1>
       <p class="lead">The last forecast expired at ${end}. No current flags.</p>
       <p class="sub">The snapshot from ${asOf} is ${ago(ageMin)} old, so its map and tables are not shown as live. Refresh to forecast the next hour, or open the replay.</p>
-      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" id="refresh">Refresh the live forecast</button><button class="btn ghost" data-go="replay">Watch last week's replay</button></div></div>${prov}</div>`;
+      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" id="refresh">Refresh the live forecast</button><button class="btn ghost" data-go="replay">Watch last week's replay</button>${exBtn}</div></div>${prov}</div>`;
     el.querySelector("[data-go]").onclick = () => go("replay");
-    $("#refresh").onclick = reload;
+    $("#refresh").onclick = reload; el.querySelector("[data-ex]").onclick = example;
     return;
   }
   const quiet = !newV.length && !newP.length;
-  el.innerHTML = `<div class="head"><div><h1>New flags at the 50% peak-slot cutoff, ${origin} to ${end}${example}</h1>
+  el.innerHTML = `<div class="head"><div><h1>New flags at the 50% peak-slot cutoff, ${origin} to ${end}${exTag}</h1>
       <div class="pair" style="margin-top:6px">
         <div class="big"><i class="dot v" style="width:16px;height:16px"></i><span class="v">${newV.length}</span><span class="l">new Vide flags: may run out of bikes</span></div>
         <div class="big"><i class="dot p" style="width:16px;height:16px;border-width:3.5px"></i><span class="v">${newP.length}</span><span class="l">new Plein flags: may run out of free docks</span></div>
@@ -271,9 +273,9 @@ function renderReplay() {
   const rec = AG[o.origin] && AG[o.origin].llm;
   const toPlan = !revealed ? "" : rec ? `<div style="margin-top:10px"><button class="btn sm" id="toplan">Review the plan for this moment</button></div>`
     : `<p class="approx">No recorded LLM plan for this moment; the Plan tab would show the greedy plan, labelled.</p>`;
-  const foot = `<p class="approx">This is the frozen backtest's scored cohort (run ${EV.backtest.run_id || "of 5 Dec"}). It keeps only stations whose next 2 h were fully recorded (the <code>eligible</code> filter), which set aside 100 rows with bikes at the forecast moment over the 28 moments. Live alerts do not use this filter.</p>`;
+  const foot = `<p class="approx">This is the frozen backtest's scored cohort (run ${EV.backtest.run_id || "of 5 Dec"}). It keeps stations with bikes at the forecast moment and at least one reading in the four scored 15-min slots (<code>eligible</code> in videplein/backtest.py); that set aside 100 rows with bikes but no reading, over the 28 moments. Live alerts do not use this filter. Times are slot ends: the 07:00 to 07:15 slot (stored as 07:00) shows as 07:15, and “empty by 07:30” means a zero reading in the slot ending 07:30.</p>`;
   const head = revealed
-    ? `<p class="lead"><span class="v">${o.hits}</span> of 30 flagged stations ran out of bikes by ${hhmm(t0, 60)}.</p><p class="sub">Picking the 30 with the fewest bikes caught ${ph.hits.persistence}; same time last week, ${ph.hits.seasonal_week}; a random 30, ${ph.hits.random}. ${o.positives} stations ran out in all, so 30 flags cannot catch every one.</p>${toPlan}`
+    ? `<p class="lead"><span class="v">${o.hits}</span> of 30 flagged stations ran out of bikes by ${hhmm(t0, 60)}. ${o.positives} ran out in the scored cohort.</p><p class="sub">Picking the 30 with the fewest bikes caught ${ph.hits.persistence}; same time last week, ${ph.hits.seasonal_week}; a random 30, ${ph.hits.random}. 30 flags cannot catch all ${o.positives}.</p>${toPlan}`
     : `<p class="lead">30 stations flagged at ${t0}.${step ? ` ${soFar} of 30 so far.` : ""} Result at ${hhmm(t0, 60)}.</p><p class="sub">Flags were fixed before anything below happened. The outcome comes from the frozen backtest's scored cohort, the same run as the Evaluation numbers.</p>`;
   el.innerHTML = `<div class="sheet rtop" style="margin-top:4px">
       <div class="picker"><label class="field" style="grid-template-columns:auto auto;align-items:center;gap:8px">Forecast moment<select id="om">${ORIGINS.map((x, i) => `<option value="${i}"${i === S.oi ? " selected" : ""}>${olab(x)}</option>`).join("")}</select></label></div>
@@ -286,7 +288,7 @@ function renderReplay() {
       <div class="sheet"><header><h2 id="bt"></h2></header><div class="body" id="band"></div></div></div></div>${foot}`;
   $("#om").onchange = e => { S.oi = +e.target.value; S.step = 0; S.sel = null; pause(true); renderReplay(); };
   $("#pl").onclick = () => S.playing ? pause() : play();
-  const tp = $("#toplan"); if (tp) tp.onclick = () => { S.planOrigin = o.origin; S.plan = "proposed"; if (S.llm === "none") S.llm = "openai"; go("plan"); };
+  const tp = $("#toplan"); if (tp) tp.onclick = () => { S.planOrigin = o.origin; S.plan = "ready"; go("plan"); };
   el.querySelectorAll("[data-step]").forEach(b => b.onclick = () => { pause(true); S.step = +b.dataset.step; renderReplay(); });
   bindCalm(el, renderReplay);
   // map: forecast layer, then flags; a black centre once a flagged station hits zero; others that ran out after the reveal
@@ -338,159 +340,181 @@ function bandChart(b, now, cap, step, t0) {
     <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Forecast band and actual bikes">${s}</svg>`;
 }
 
-/* ========== (c) PLAN AND APPROVE: recorded LLM answers from the A2 evaluation ========== */
-/* One proposal per (moment, arm). Its id is a sample (the app uses res["id"]); the decision, receipt,
-   what-if and log rows are all keyed by that one id. */
-const SHOWCASE = { proposed: MON, retried: RETRIED, failed: FAILED, approved: MON, rejected: MON };
-const pid = (o, arm) => { let h = 2166136261; for (const c of o + arm) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(16).padStart(8, "0"); };
-const planArm = () => S.llm === "none" ? "greedy" : "llm";
-const planId = () => pid(S.planOrigin, planArm());
-const curPlan = () => AG[S.planOrigin][planArm()];
+/* ========== (c) PLAN AND APPROVE: every Ask is a fresh agent run (D4) ========== */
+/* A proposal = one agent.propose() call (or one greedy-rule plan). Each Ask makes a new id; the validator
+   retry stays under that id. Decisions, inputs, receipt, what-if and log rows are keyed by the id.
+   In the wireframe the content of a fresh run is the recorded answer for that moment, labelled as an example. */
+const pid = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(16).padStart(8, "0"); };
+const EXAMPLE = "example of a fresh run (recorded 05 Dec 04:50)";
 const drops = t => t.stops.filter(s => s.action === "drop");
 const touched = A => new Set(A.moves.flatMap(m => [m.from_id, m.to_id]));
 const traceTail = " (sign-in needed)";
+function newProposal(origin, kind, why) {   // what agent.propose (or the greedy rule) returns, logged as "proposed"/"invalid"
+  S.seq += 1;
+  const A = AG[origin][kind], id = pid(`${origin}|${kind}|${S.seq}`);
+  const p = { id, seq: S.seq, origin, kind, A, status: kind === "greedy" ? "proposed" : A.status, why: why || "",
+    model: kind === "greedy" ? "greedy rule" : "openai:gpt-4.1", traced: kind !== "greedy" && S.trace === "on", at: hhmm(otime(origin), 1 + S.seq % 3) };
+  S.proposals.push(p); S.cur[origin] = id; S.plan = "ready";
+  return p;
+}
+const curP = () => S.proposals.find(p => p.id === S.cur[S.planOrigin]) || null;
+const inputs = id => (S.inputs[id] = S.inputs[id] || { who: "", phrase: "", why: "" });
 function planView() {
-  if (["empty", "loading", "nomoves", "provider"].includes(S.plan)) return S.plan;
-  const A = curPlan();
-  if (A.status === "invalid") return "failed";
   if (S.llm === "mistral") return "preview";
-  const d = S.decisions[planId()];
+  if (S.plan !== "ready") return S.plan;              // loading, nomoves, timeout, http, tracing
+  const p = curP();
+  if (!p) return "empty";
+  if (p.status === "invalid") return "failed";
+  const d = S.decisions[p.id];
   return d ? d.event : "proposed";
 }
-function setPlanState(v) { // wireframe strip only
-  S.plan = v;
-  if (SHOWCASE[v]) S.planOrigin = SHOWCASE[v];
-  if (v === "approved" || v === "rejected" || v === "proposed") {
-    const id = pid(S.planOrigin, planArm()), A = curPlan();
-    delete S.decisions[id];
-    if (v !== "proposed") decide(v, "Camille, dispatch", v === "rejected" ? "Truck 2 is at the depot until 07:30" : "");
-  }
+function ask() { // the Ask button: loading, then a new proposal
+  S.plan = "loading"; render();
+  setTimeout(() => { if (S.plan === "loading") { newProposal(S.planOrigin, S.llm === "none" ? "greedy" : "llm"); render(); } }, 1200);
 }
-function decide(event, who, why) {
-  const A = curPlan(), id = planId();
-  S.decisions[id] = { id, event, who, why, origin: S.planOrigin, arm: planArm(), moves: A.moves.length, bikes: A.bikes, at: hhmm(otime(S.planOrigin), 2) };
+function decide(p, event) { // only the Approve and Reject buttons call this
+  const f = inputs(p.id);
+  S.decisions[p.id] = { id: p.id, event, who: f.who.trim(), why: f.why.trim(), at: hhmm(otime(p.origin), 2 + S.seq % 3) };
 }
 function renderPlan() {
-  const el = $("#plan"), o = S.planOrigin, arm = planArm(), A = curPlan(), none = AG[o].none, t0 = otime(o), view = planView();
-  const showMoves = ["proposed", "approved", "rejected", "preview"].includes(view);
-  const moves = (showMoves ? A : AG[MON].llm).moves;
+  const el = $("#plan"), o = S.planOrigin, view = planView(), p = curP(), t0 = otime(o), none = AG[o].none;
+  const A = view === "preview" ? AG[MON].llm : p ? p.A : null;
+  const showMoves = A && ["proposed", "approved", "rejected", "preview"].includes(view);
+  const moves = showMoves ? A.moves : AG[o].llm.moves.length ? AG[o].llm.moves : AG[o].greedy.moves;
   const ends = moves.flatMap(m => [[m.from_lat, m.from_lon], [m.to_lat, m.to_lon]]);
-  const la = ends.map(e => e[0]), lo = ends.map(e => e[1]);
-  setView({ lo0: Math.min(...lo) - .02, lo1: Math.max(...lo) + .02, la0: Math.min(...la) - .012, la1: Math.max(...la) + .012 });
-  const oi = ORIGINS.indexOf(o), pts = stationsAt(RP.origins[oi]), byId = new Map(pts.map(p => [p.id, p]));
-  const stopIdx = new Map(); A.trucks.forEach(t => drops(t).forEach((s, i) => stopIdx.set(s.move_id, [t.truck, i + 1])));
+  if (ends.length) setView({ lo0: Math.min(...ends.map(e => e[1])) - .02, lo1: Math.max(...ends.map(e => e[1])) + .02, la0: Math.min(...ends.map(e => e[0])) - .012, la1: Math.max(...ends.map(e => e[0])) + .012 });
+  const oi = ORIGINS.indexOf(view === "preview" ? MON : o), pts = stationsAt(RP.origins[oi]), byId = new Map(pts.map(q => [q.id, q]));
   let lay = riskLayers(pts);
-  if (showMoves) for (const m of A.moves) {
-    const [t, i] = stopIdx.get(m.move_id) || [1, 0];
-    const x1 = px(m.from_lon), y1 = py(m.from_lat), x2 = px(m.to_lon), y2 = py(m.to_lat);
-    lay += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--action)" stroke-width="3" stroke-linecap="round"/><circle cx="${x1}" cy="${y1}" r="4" fill="#fff" stroke="var(--action)" stroke-width="2"/>`;
-    lay += `<circle cx="${x2}" cy="${y2}" r="12" fill="${t === 1 ? "var(--action)" : "#fff"}" stroke="var(--action)" stroke-width="2"/><text x="${x2}" y="${y2 + 4.5}" text-anchor="middle" font-size="13" font-weight="800" fill="${t === 1 ? "#fff" : "var(--action)"}">${i}</text>`;
+  if (showMoves) {
+    const stopIdx = new Map(); A.trucks.forEach(t => drops(t).forEach((s, i) => stopIdx.set(s.move_id, [t.truck, i + 1])));
+    for (const m of A.moves) {
+      const [t, i] = stopIdx.get(m.move_id) || [1, 0];
+      const x1 = px(m.from_lon), y1 = py(m.from_lat), x2 = px(m.to_lon), y2 = py(m.to_lat);
+      lay += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--action)" stroke-width="3" stroke-linecap="round"/><circle cx="${x1}" cy="${y1}" r="4" fill="#fff" stroke="var(--action)" stroke-width="2"/>`;
+      lay += `<circle cx="${x2}" cy="${y2}" r="12" fill="${t === 1 ? "var(--action)" : "#fff"}" stroke="var(--action)" stroke-width="2"/><text x="${x2}" y="${y2 + 4.5}" text-anchor="middle" font-size="13" font-weight="800" fill="${t === 1 ? "#fff" : "var(--action)"}">${i}</text>`;
+    }
   }
-  const cands = view === "nomoves" ? 0 : A.candidates;
-  el.innerHTML = `<div class="head"><div>${planHead(view, A, none, t0)}<p class="sub">${olab(o)} (replay of the held-out week). Code found <b>${cands} legal moves</b> (a donor with spare bikes within 1.5 km)${view === "nomoves" ? ` ${fixture()}` : ""}; the model may only pick from them. Budget: 2 trucks, 3 moves each.</p></div></div>
+  const cands = view === "nomoves" ? 0 : AG[o].llm.candidates;
+  el.innerHTML = `<div class="head"><div>${planHead(view, p, A, t0)}<p class="sub">${olab(view === "preview" ? MON : o)} (replay of the held-out week). Code found <b>${cands} legal moves</b> (a donor with spare bikes within 1.5 km)${view === "nomoves" ? ` ${fixture()}` : ""}; the model may only pick from them. Budget: 2 trucks, 3 moves each.</p></div></div>
     <div class="grid"><div class="sheet">${showMoves ? `<div class="legend"><span><svg width="22" height="10"><line x1="0" x2="22" y1="5" y2="5" stroke="var(--action)" stroke-width="3"/></svg>Truck move, donor (small ring) to station</span><span><span class="stopn">1</span>Truck 1 drop order</span><span><span class="stopn t2">1</span>Truck 2</span><span><i class="dot v"></i>Vide forecast at ${t0}</span></div>` : keyHTML()}
       <div class="mapwrap">${svgMap("m-plan", lay, null, "Plan map")}</div></div>
-    <div class="stack">${planPanel(view, o, A, none, t0)}</div></div>`;
-  bindMapHover($("#m-plan"), byId, p => `${sqChip(p.la, p.lo)} <b>${esc(p.n)}</b><br>Peak 15-min risk, no bikes: ${pct(p.pe)}`);
+    <div class="stack">${planPanel(view, o, p, A, none, t0)}</div></div>`;
+  bindMapHover($("#m-plan"), byId, q => `${sqChip(q.la, q.lo)} <b>${esc(q.n)}</b><br>Peak 15-min risk, no bikes: ${pct(q.pe)}`);
   bindCalm(el, renderPlan);
   const ap = $("#approve");
-  if (ap) {
-    const who = $("#who"), phrase = $("#phrase"), why = $("#why"), rj = $("#reject"), id = planId();
-    who.value = S.who; why.value = S.why;
-    const check = () => { S.who = who.value; S.why = why.value; ap.disabled = !(who.value.trim() && phrase.value.trim() === `approve ${id}`); rj.disabled = !(who.value.trim() && why.value.trim()); };
+  if (ap && p) {
+    const f = inputs(p.id), who = $("#who"), phrase = $("#phrase"), why = $("#why"), rj = $("#reject");
+    who.value = f.who; phrase.value = f.phrase; why.value = f.why;
+    // approval.decide compares typed.strip() to "approve {id}": spaces at the ends are ignored, case is not
+    const check = () => { f.who = who.value; f.phrase = phrase.value; f.why = why.value; ap.disabled = !(f.who.trim() && f.phrase.trim() === `approve ${p.id}`); rj.disabled = !(f.who.trim() && f.why.trim()); };
     who.oninput = phrase.oninput = why.oninput = check; check();
-    ap.onclick = () => { decide("approved", S.who.trim(), ""); render(); };
-    rj.onclick = () => { decide("rejected", S.who.trim(), S.why.trim()); render(); };
+    ap.onclick = () => { decide(p, "approved"); render(); };
+    rj.onclick = () => { decide(p, "rejected"); render(); };
   }
   el.querySelectorAll("[data-plan]").forEach(b => b.onclick = () => {
     const to = b.dataset.plan;
-    if (to === "ask") { S.plan = "loading"; render(); setTimeout(() => { if (S.plan === "loading") { S.plan = "proposed"; render(); } }, 1600); return; }
-    if (to === "greedy") { S.llm = "none"; S.plan = "proposed"; }   // same moment, greedy arm
-    else S.plan = to;
-    render();
+    if (to === "ask") return ask();
+    if (to === "greedy") { newProposal(o, "greedy", b.dataset.why); render(); }
   });
-  el.querySelectorAll("[data-eval]").forEach(b => b.onclick = () => { S.evalCase = ORIGINS.indexOf(S.planOrigin); go("eval"); });
+  el.querySelectorAll("[data-eval]").forEach(b => b.onclick = () => { S.evalCase = ORIGINS.indexOf(S.planOrigin); S.evalFrom = "plan"; go("eval"); });
 }
-function planHead(view, A, none, t0) {
-  const d = S.decisions[planId()], id = planId();
-  if (view === "approved") return `<p class="lead">Dry run of plan ${id} logged by ${esc(d.who)}.<br>Simulated no-bike minutes at the ${touched(A).size} stations it touches: <span class="v">${fmt(A.touched_without)}</span> to <span class="v">${fmt(A.touched_with)}</span>.</p>`;
-  if (view === "rejected") return `<p class="lead">Plan ${id} rejected by ${esc(d.who)}. Nothing was sent; the plan stays in the log, stamped rejected.</p>`;
+function byLine(p) {
+  if (p.kind === "greedy") return p.why ? esc(p.why) : "greedy rule, no model (no model key)";
+  return `by OpenAI gpt-4.1 (stand-in for Mistral Large 4) · confidence ${p.A.confidence}`;
+}
+function planHead(view, p, A, t0) {
+  const d = p && S.decisions[p.id];
+  if (view === "approved") return `<p class="lead">Dry run of plan ${p.id} logged by ${esc(d.who)}.<br>Simulated no-bike minutes at the ${touched(A).size} stations it touches: <span class="v">${fmt(A.touched_without)}</span> to <span class="v">${fmt(A.touched_with)}</span>.</p>`;
+  if (view === "rejected") return `<p class="lead">Plan ${p.id} rejected by ${esc(d.who)}. Nothing was sent; the plan stays in the log, stamped rejected.</p>`;
   if (view === "empty") return `<p class="lead">No plan yet for ${t0}.</p>`;
-  if (view === "loading") return `<p class="lead">Asking ${modelName(true)} to choose from ${A.candidates} legal moves.</p>`;
+  if (view === "loading") return `<p class="lead">Asking ${modelName(true)} to choose from ${AG[S.planOrigin].llm.candidates} legal moves.</p>`;
   if (view === "nomoves") return `<p class="lead">No legal moves at this moment, so the model was not asked.</p>`;
-  if (view === "provider") return `<p class="lead">No plan: ${S.llm === "mistral" ? "Mistral" : "OpenAI"} did not answer.</p>`;
-  if (view === "failed") return `<p class="lead">No plan to approve: the answer failed the validator twice.</p>`;
-  if (view === "preview") return `<p class="lead">Layout preview only: the recorded gpt-4.1 answer under a Mistral label. Not approvable.</p>`;
-  return `<p class="lead">${A.moves.length} moves, ${A.bikes} bikes, 2 trucks${S.llm === "none" ? ", greedy rule" : ""}. Waiting for a person to decide.</p>`;
+  if (view === "timeout") return `<p class="lead">No plan: OpenAI did not answer within 120 s.</p>`;
+  if (view === "http") return `<p class="lead">No plan: OpenAI answered with an HTTP error.</p>`;
+  if (view === "tracing") return `<p class="lead">No plan: the run could not open its Langfuse trace.</p>`;
+  if (view === "failed") return `<p class="lead">No plan to approve: gpt-4.1's answer failed the validator twice.</p>`;
+  if (view === "preview") return `<p class="lead">Layout preview only: how a Mistral plan would look. Not a run, not approvable.</p>`;
+  return `<p class="lead">${A.moves.length} moves, ${A.bikes} bikes, 2 trucks${p.kind === "greedy" ? ", greedy rule" : ""}. Waiting for a person to decide.</p>`;
 }
-function traceLink(A, label) {
-  if (S.trace !== "on" || !A || !A.trace_url) return `<span class="st" style="color:var(--warn-ink)">${icon("warn", 14)}Not traced${S.trace !== "on" ? ": Langfuse is off" : ""}</span>`;
+function traceLink(A, label, traced) {
+  if (!traced || !A || !A.trace_url) return `<span class="st" style="color:var(--warn-ink)">${icon("warn", 14)}Not traced</span>`;
   return `<a class="link" style="font-size:.84rem" href="${esc(A.trace_url)}" target="_blank" rel="noopener">${icon("ext", 14)}${label || "Langfuse trace"}<span class="muted" style="font-weight:500">${traceTail}</span></a>`;
 }
-function attemptsList(A, view) {
-  if (S.llm === "none") return `<ul class="attempts"><li><span class="who">Code only</span><span>Greedy rule: highest risk first, nearest donor, each receiver once. No language model, no trace.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}valid</span></li></ul>`;
+function attemptsList(p, A, view) {
+  if (p && p.kind === "greedy") return `<ul class="attempts"><li><span class="who">Code only</span><span>Greedy rule: highest risk first, nearest donor, each receiver once. No language model, no trace.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}valid</span></li></ul>`;
   const rows = A.rejected.map((r, i) => `<li><span class="who">Attempt ${i + 1}</span><span>gpt-4.1 answered; <b>validator rejected</b>: ${esc(r)}. The model was told why.</span><span class="st" style="color:var(--err-ink)">${icon("x", 14)}rejected</span></li>`);
   if (A.status === "proposed") rows.push(`<li><span class="who">Attempt ${A.attempts}</span><span>gpt-4.1 answered; validator: ${A.moves.length} of ${A.moves.length} moves legal, no receiver twice, no donor overdrawn.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}passed</span></li>`);
-  const link = view === "preview" ? `<span class="approx" style="margin:0">Trace link hidden in the preview: the only trace is the gpt-4.1 run.</span>` : traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace");
-  return `<ul class="attempts">${rows.join("")}</ul><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:4px"><span class="approx" style="margin:0">One trace per run; it holds ${A.attempts === 1 ? "the call and its check" : "both calls and both checks"}.</span>${link}</div>`;
+  const link = view === "preview" ? `<span class="approx" style="margin:0">No trace: a preview is not a run.</span>` : traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace", p.traced);
+  const note = view === "preview" ? "" : p.traced ? `One trace per run; it holds ${A.attempts === 1 ? "the call and its check" : "both calls and both checks"}.` : "Langfuse was off for this run.";
+  return `<ul class="attempts">${rows.join("")}</ul><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:4px"><span class="approx" style="margin:0">${note}</span>${link}</div>`;
 }
 function truckSummary(A, t0) {
-  return `<p class="approx" style="margin:8px 0 0;color:var(--ink-2)">${A.trucks.map(t => `<b style="color:var(--ink)">Truck ${t.truck}</b> starts ${hhmm(t0, t.leave_by_min)} at its first donor, last drop ${hhmm(t0, Math.max(...drops(t).map(s => t.leave_by_min + s.eta_min)))}`).join(" · ")}. The clock starts at the first donor; the depot leg is not modelled.</p>`;
+  return `<div style="margin:8px 0 0">${A.trucks.map(t => { const last = Math.max(...drops(t).map(s => t.leave_by_min + s.eta_min));
+    return `<p class="approx" style="margin:2px 0;color:${t.late_min ? "var(--err-ink)" : "var(--ink-2)"}">${t.late_min ? icon("warn", 13) + " " : ""}<b style="color:${t.late_min ? "var(--err-ink)" : "var(--ink)"}">Truck ${t.truck}</b>: ${t.bikes} bikes, starts ${hhmm(t0, t.leave_by_min)} at its first donor, last drop ${hhmm(t0, last)}, ${t.late_min ? `<b>${t.late_min} min late</b> for a deadline` : "every drop before its deadline"}.</p>`; }).join("")}
+    <p class="approx" style="margin:2px 0 0">The clock starts at the first donor; the depot leg is not modelled.</p></div>`;
 }
-function quote(A, o, clamp) {
-  if (S.llm === "none") return `<p style="margin:8px 0 0;font-size:.84rem">Greedy rule, no language model: highest chance of running out first, nearest donor, each receiver served once.</p>`;
-  return `<p class="${clamp ? "clamp" : ""}" style="margin:8px 0 0;font-size:.84rem;line-height:1.4" title="${esc(A.rationale)}">“${esc(A.rationale)}”</p><p class="approx" style="margin-top:2px">The model's own words: OpenAI gpt-4.1, ${olab(o)}.</p>`;
+function quote(p, A) {
+  if (p && p.kind === "greedy") return "";
+  return `<p class="clamp" style="margin:8px 0 0;font-size:.84rem;line-height:1.4" title="${esc(A.rationale)}">“${esc(A.rationale)}”</p><p class="approx" style="margin-top:2px">The model's own words: OpenAI gpt-4.1.</p>`;
 }
 function routes(A, t0) {
   return A.trucks.map(t => `<div class="route"><h3>Truck ${t.truck}<span class="muted" style="font-weight:500;font-size:.76rem">leave by <b style="color:var(--ink)">${hhmm(t0, t.leave_by_min)}</b> · ${t.bikes} bikes · ${t.road_km.toFixed(1)} km · ${t.late_min ? `<b style="color:var(--err-ink)">${t.late_min} min late</b>` : "on time"}</span></h3>
     <table class="rt"><colgroup><col style="width:30px"><col><col><col style="width:40px"><col style="width:54px"><col style="width:96px"></colgroup><thead><tr><th>#</th><th>From (donor)</th><th>To (at risk)</th><th class="n">bikes</th><th class="n">arrive</th><th class="n">due</th></tr></thead><tbody>` +
-    drops(t).map((st, i) => { const m = A.moves.find(x => x.move_id === st.move_id); return `<tr><td><span class="stopn${t.truck === 2 ? " t2" : ""}">${i + 1}</span></td><td class="name" title="${esc(m.from_name)}">${sqChip(m.from_lat, m.from_lon)} ${esc(m.from_name)}</td><td class="name" title="${esc(m.to_name)}">${sqChip(m.to_lat, m.to_lon)} ${esc(m.to_name)}</td><td class="n">${st.bikes}</td><td class="n"><b>${hhmm(t0, t.leave_by_min + st.eta_min)}</b></td><td class="n">${st.deadline_min >= 120 ? `<span class="muted" style="font-size:.74rem;white-space:nowrap" title="Not forecast to run out within 2 h; 09:00 is the horizon">not within 2 h</span>` : hhmm(t0, st.deadline_min)}</td></tr>`; }).join("") + `</tbody></table></div>`).join("");
+    drops(t).map((st, i) => { const m = A.moves.find(x => x.move_id === st.move_id); return `<tr><td><span class="stopn${t.truck === 2 ? " t2" : ""}">${i + 1}</span></td><td class="name" title="${esc(m.from_name)}">${sqChip(m.from_lat, m.from_lon)} ${esc(m.from_name)}</td><td class="name" title="${esc(m.to_name)}">${sqChip(m.to_lat, m.to_lon)} ${esc(m.to_name)}</td><td class="n">${st.bikes}</td><td class="n"><b>${hhmm(t0, t.leave_by_min + st.eta_min)}</b></td><td class="n">${st.deadline_min >= 120 ? `<span class="muted" style="font-size:.74rem;white-space:nowrap" title="Not forecast to run out within the 2 h horizon">not within 2 h</span>` : hhmm(t0, st.deadline_min)}</td></tr>`; }).join("") + `</tbody></table></div>`).join("");
 }
-function planPanel(view, o, A, none, t0) {
-  const id = planId(), d = S.decisions[id], arm = S.llm === "none" ? "greedy, no model" : modelName();
+function whatIf(p, A, o, none, t0) {
+  const n = touched(A), recv = new Set(A.moves.map(m => m.to_id)).size, don = n.size - recv;
+  const other = p.kind === "greedy" ? ["gpt-4.1 plan", AG[o].llm] : ["greedy plan", AG[o].greedy];
+  const arrivals = A.trucks.flatMap(t => drops(t).map(s => t.leave_by_min + s.eta_min)).sort((a, b) => a - b);
+  return `<div class="whatif-c" id="whatif" style="margin-top:10px;border-top:1px solid var(--rule);padding-top:10px">
+    <h3 style="margin:0 0 6px;font-size:.86rem">What would plan ${p.id} have changed? <span class="muted" style="font-weight:500">simulate.replay on these ${A.moves.length} moves, ${t0} to ${hhmm(t0, 120)}</span></h3>
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;align-items:baseline">
+      <div class="wi"><div class="v">${fmt(A.touched_without)} <small>to</small> ${fmt(A.touched_with)}</div></div>
+      <div class="approx" style="margin:0"><i class="dot v"></i> no-bike station-minutes at the ${n.size} stations it touches (${recv} receivers, ${don} donors). Includes ${fmt(A.donor_min)} min at donors it emptied.</div>
+      <div style="grid-column:1 / -1;font-size:.86rem"><b>Whole network, no bikes:</b> ${fmt(none.zero_bike_min)} <small>no action</small> · ${fmt(A.zero_bike_min)} <small>this plan</small> · ${fmt(other[1].zero_bike_min)} <small>${other[0]}</small>. <span class="muted">No free dock: ${fmt(none.no_dock_min)} · ${fmt(A.no_dock_min)} · ${fmt(other[1].no_dock_min)}.</span></div>
+      <p class="approx" style="grid-column:1 / -1;margin:0;border-left:3px solid var(--warn-line);padding-left:8px"><b>Best case:</b> all moves simulated from ${hhmm(t0, 15)}; the trucks would really arrive ${hhmm(t0, arrivals[0])} to ${hhmm(t0, arrivals[arrivals.length - 1])}. Riders unchanged: it counts minutes with zero bikes, not trips.</p></div></div>`;
+}
+function planPanel(view, o, p, A, none, t0) {
+  const cands = AG[o].llm.candidates;
   if (view === "empty") return `<div class="sheet"><header><h2>Plan</h2></header><div class="body">
-    <p style="margin:0 0 12px">The model picks moves from the ${A.candidates} that code already proved possible, then explains. A validator re-checks every number. Nothing moves until a person approves.</p>
+    <p style="margin:0 0 12px">Each request is a fresh run with its own plan id. The model picks moves from the ${cands} that code already proved possible, then explains. A validator re-checks every number. Nothing moves until a person approves.</p>
     <button class="btn" data-plan="ask">Ask ${S.llm === "none" ? "for the greedy plan" : modelName(true)}</button></div></div>`;
   if (view === "loading") return `<div class="sheet"><header><h2>Plan</h2><span class="hint">usually 5 to 15 s, gives up after 120 s</span></header><div class="body">
-    <div class="call info">${icon("info")}<div>Sent ${A.candidates} legal moves to <b>${modelName()}</b>. ${S.trace === "on" ? "Trace opened in Langfuse." : "Tracing is off."}</div></div>${skelRows(4)}
+    <div class="call info">${icon("info")}<div>Sent ${cands} legal moves to <b>${modelName()}</b>. ${S.trace === "on" ? "Trace opened in Langfuse." : "Langfuse is off: this run will be marked Not traced."}</div></div>${skelRows(4)}
     <p class="approx">No Cancel button: the app cannot discard a call already in flight. It stops waiting after 120 s (the HTTP timeout in agent.py).</p></div></div>`;
   if (view === "nomoves") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp dry">no legal moves</span> ${fixture()}</header><div class="body">
     <div class="call info">${icon("info")}<div><b>Code found 0 legal moves.</b> No station within 1.5 km of an at-risk station has spare bikes, so there is nothing to choose from. The model was not called; nothing is logged and there is no trace.</div></div>
     <p class="approx">Fixture: none of the 28 recorded moments had zero candidates (fewest: ${Math.min(...ORIGINS.map(x => AG[x].llm.candidates))}).</p></div></div>`;
-  if (view === "provider") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp inv">no answer</span> ${fixture()}</header><div class="body">
-    <div class="call err">${icon("x")}<div><b>${S.llm === "mistral" ? "Mistral" : "OpenAI"} did not answer within 120 s</b> (timeout). The validator never ran; there is no proposal and nothing to approve.</div></div>
-    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Try again</button><button class="btn ghost" data-plan="greedy">Show the greedy plan for this moment</button></div>
-    <p class="approx">Fixture: no recorded failed call, so no trace link. In the app, show the trace link only if the failed run opened one.</p></div></div>`;
-  if (view === "failed") return `<div class="sheet"><header><h2>Plan ${id}</h2><span class="stamp inv">invalid ×2</span><span class="hint">${esc(arm)}</span></header><div class="body">
-    ${attemptsList(A, view)}
-    <div class="call err" style="margin-top:10px">${icon("x")}<div><b>Rejected twice; counted as no moves.</b> Logged once as <i>invalid</i> with both reasons. This happened at 4 of 28 recorded moments.</div></div>
-    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Ask again</button><button class="btn ghost" data-plan="greedy">Show the greedy plan for ${t0}</button></div></div></div>`;
-  const stamp = view === "approved" ? `<span class="stamp ok">approved</span><span class="stamp dry">dry run logged</span>` : view === "rejected" ? `<span class="stamp no">rejected</span>` : view === "preview" ? `<span class="stamp dry">preview</span> ${fixture("not approvable")}` : `<span class="stamp prop">proposed</span>`;
-  const header = `<header><h2>Plan ${id}</h2>${stamp}<span class="hint">${S.llm === "none" ? `<span class="chip warn">${icon("warn", 13)}greedy, no model</span>` : view === "preview" ? "label: Mistral Large 4 · answer: OpenAI gpt-4.1" : `by ${esc(arm)} · confidence ${A.confidence}`}</span></header>`;
+  const fail = { timeout: ["no answer", "<b>OpenAI did not answer within 120 s</b> (httpx timeout). The validator never ran.", "OpenAI timed out"],
+    http: ["HTTP error", "<b>OpenAI answered HTTP 429 (rate limited)</b>. The validator never ran.", "OpenAI returned an HTTP error"],
+    tracing: ["not traced", "<b>Langfuse did not accept the trace</b>, and runs must be traced, so the model was not called (tracing.UntracedRunError). Not a model failure.", "Langfuse refused the trace"] }[view];
+  if (fail) return `<div class="sheet"><header><h2>Plan</h2><span class="stamp inv">${fail[0]}</span> ${fixture()}</header><div class="body">
+    <div class="call err">${icon("x")}<div>${fail[1]} No proposal id, nothing to approve.</div></div>
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Try again (new run)</button><button class="btn ghost" data-plan="greedy" data-why="${fail[2]}; showing the greedy rule's plan">Show the greedy plan for ${t0}</button></div>
+    <p class="approx">Fixture: no recorded failed call, so no trace link. The app shows one only if the failed run opened a trace.</p></div></div>`;
+  if (view === "failed") return `<div class="sheet"><header><h2>Plan ${p.id}</h2><span class="stamp inv">invalid ×2</span> ${fixture(EXAMPLE)}<span class="hint">${byLine(p)}</span></header><div class="body">
+    ${attemptsList(p, A, view)}
+    <div class="call err" style="margin-top:10px">${icon("x")}<div><b>Rejected twice; counted as no moves.</b> Logged once as <i>invalid</i> under ${p.id} with both reasons. This happened at 4 of 28 recorded moments.</div></div>
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Ask again (new run, new id)</button><button class="btn ghost" data-plan="greedy" data-why="gpt-4.1 plan ${p.id} rejected twice; showing the greedy rule's plan">Show the greedy plan for ${t0}</button></div></div></div>`;
+  const d = p && S.decisions[p.id];
+  const stamp = view === "approved" ? `<span class="stamp ok">approved</span><span class="stamp dry">dry run logged</span>` : view === "rejected" ? `<span class="stamp no">rejected</span>` : view === "preview" ? `<span class="stamp dry">preview</span> ${fixture("not a run, not approvable")}` : `<span class="stamp prop">proposed</span>${p.kind === "llm" ? ` ${fixture(EXAMPLE)}` : ""}`;
+  const by = view === "preview" ? "layout preview with the Mistral Large 4 label; no Mistral run exists" : p.kind === "greedy" ? `<span class="chip warn">${icon("warn", 13)}${byLine(p)}</span>` : byLine(p);
+  const header = `<header><h2>${view === "preview" ? "Plan preview" : `Plan ${p.id}`}</h2>${stamp}<span class="hint">${by}</span></header>`;
   let decision;
-  if (view === "approved") decision = `<div class="call okc" style="margin-top:10px">${icon("check")}<div>Plan <b>${id}</b> approved by <b>${esc(d.who)}</b> at ${d.at}. Dry run: ${d.moves} moves, ${d.bikes} bikes written to vp.action_log. No truck received anything.</div></div>
+  if (view === "approved") decision = `<div class="call okc" style="margin-top:10px">${icon("check")}<div>Plan <b>${p.id}</b> approved by <b>${esc(d.who)}</b> at ${d.at}. Dry run: ${A.moves.length} moves, ${A.bikes} bikes written to vp.action_log. No truck received anything.</div></div>${whatIf(p, A, o, none, t0)}
     <div style="margin-top:10px"><button class="btn ghost sm" data-eval>Compare with greedy across 28 moments</button></div>`;
-  else if (view === "rejected") decision = `<div class="call err" style="margin-top:10px">${icon("x")}<div>Plan <b>${id}</b> rejected by <b>${esc(d.who)}</b> at ${d.at}: “${esc(d.why)}”. Logged as <i>rejected</i>; no dry run, nothing sent. A new request gets a new proposal id.</div></div>
-    <div style="margin-top:10px"><button class="btn ghost sm" data-eval>Compare with greedy across 28 moments</button></div>`;
-  else if (view === "preview") decision = `<div class="call warn" style="margin-top:10px">${icon("warn")}<div><b>No decision here.</b> No Mistral run exists yet. This preview only checks how the Mistral label fits; the answer is OpenAI gpt-4.1's, recorded ${olab(o)}. Switch the model back to approve it.</div></div>`;
+  else if (view === "rejected") decision = `<div class="call err" style="margin-top:10px">${icon("x")}<div>Plan <b>${p.id}</b> rejected by <b>${esc(d.who)}</b> at ${d.at}: “${esc(d.why)}”. Logged as <i>rejected</i>; no dry run, nothing sent.</div></div>
+    <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" data-plan="ask">Ask for a new plan (new id)</button><button class="btn ghost sm" data-eval>Compare with greedy across 28 moments</button></div>`;
+  else if (view === "preview") decision = `<div class="call warn" style="margin-top:10px">${icon("warn")}<div><b>No decision here.</b> This screen only checks how the Mistral label fits; the moves shown are OpenAI gpt-4.1's recorded Monday answer. Switch the model back to ask for a real plan.</div></div>`;
   else decision = `<div style="border-top:1px solid var(--rule);margin-top:10px;padding-top:10px"><div class="decide">
       <label class="field">Your name<input id="who" placeholder="e.g. Camille, dispatch" autocomplete="off"></label>
-      <label class="field">Type exactly: approve ${id}<input id="phrase" placeholder="approve ${id}" autocomplete="off"></label>
+      <label class="field">Type exactly: approve ${p.id}<input id="phrase" placeholder="approve ${p.id}" autocomplete="off"></label>
       <button class="btn" id="approve" disabled>Approve dry run</button>
       <div class="row2"><label class="field" style="flex:1">Or reject, with a reason<input id="why" placeholder="e.g. truck 2 is at the depot" autocomplete="off"></label><button class="btn danger" id="reject" disabled>Reject</button></div></div>
-      <p class="approx">Approve logs a dry run only: no truck receives it.</p></div>`;
-  const n = touched(A), recv = new Set(A.moves.map(m => m.to_id)).size, don = n.size - recv;
-  const arrivals = A.trucks.flatMap(t => drops(t).map(s => t.leave_by_min + s.eta_min)).sort((a, b) => a - b);
-  const other = S.llm === "none" ? ["gpt-4.1 plan", AG[o].llm] : ["greedy plan", AG[o].greedy];
-  const whatif = view === "approved" ? `<div class="sheet"><header><h2>What would plan ${id} have changed?</h2><span class="hint">same recorded two hours, ${t0} to ${hhmm(t0, 120)}</span></header><div class="body"><div class="whatif">
-      <div class="stack" style="gap:10px">
-        <div class="wi"><div class="v">${fmt(A.touched_without)} <small>to</small> ${fmt(A.touched_with)}</div><div class="l"><i class="dot v"></i> no-bike station-minutes at the ${n.size} stations this plan touches (${recv} receivers, ${don} donors${don < recv ? ": one donor serves two moves" : ""}). The ${fmt(A.touched_with)} includes ${fmt(A.donor_min)} min at donors the plan emptied.</div></div>
-        <div class="wi"><div class="v" style="font-size:1.3rem">${fmt(none.zero_bike_min)} <small>no action</small> · ${fmt(A.zero_bike_min)} <small>this plan</small> · ${fmt(other[1].zero_bike_min)} <small>${other[0]}</small></div><div class="l">no-bike station-minutes, whole network (${fmt(EV.backtest.stations)} stations), same moment</div></div>
-        <div class="wi"><div class="v" style="font-size:1.3rem">${fmt(none.no_dock_min)} <small>no action</small> · ${fmt(A.no_dock_min)} <small>this plan</small> · ${fmt(other[1].no_dock_min)} <small>${other[0]}</small></div><div class="l"><i class="dot p"></i> no-free-dock station-minutes, whole network</div></div></div>
-      <div class="assume"><p><b>Delivery timing:</b> the simulation adds every delivery from ${hhmm(t0, 15)}. The trucks would really arrive between ${hhmm(t0, arrivals[0])} and ${hhmm(t0, arrivals[arrivals.length - 1])}, so this is a best case.</p>
-        <p><b>Riders unchanged:</b> it shifts each station's recorded curve by the bikes moved. Riders who would have taken the extra bikes are not modelled, so it counts minutes with zero bikes, not trips.</p></div></div></div></div>` : "";
-  return `<div class="sheet">${header}<div class="body" style="padding-top:8px">${attemptsList(A, view)}${truckSummary(A, t0)}${quote(A, o, true)}${decision}</div></div>${whatif}
-    <div class="sheet"><header><h2>Truck routes</h2><span class="hint">${A.trucks.length} trucks · 15 km/h, roads 1.3 × straight line, 5 min a stop</span></header><div class="body" style="padding-top:6px">${routes(A, t0)}
+      <p class="approx">Approve logs a dry run only: no truck receives it. Spaces at the ends of the phrase are ignored; case matters.</p></div>`;
+  const pre = ["approved", "rejected"].includes(view) ? "" : truckSummary(A, t0) + quote(p, A);
+  return `<div class="sheet">${header}<div class="body" style="padding-top:8px">${attemptsList(p, A, view)}${pre}${decision}</div></div>
+    <div class="sheet"><header><h2>Truck routes</h2><span class="hint">${A.trucks.length} trucks · 15 km/h, roads 1.3 × straight line, 5 min a stop</span></header><div class="body" style="padding-top:6px">${["approved", "rejected"].includes(view) ? truckSummary(A, t0) + quote(p, A) : ""}${routes(A, t0)}
     <p class="approx">Arrive = start at the first donor plus route time. Due = when the station is forecast to run out; “not within 2 h” means no run-out is forecast before the 2 h horizon. From planner.assign_trucks.</p></div></div>`;
 }
 
@@ -505,6 +529,7 @@ function renderEval() {
     <p class="sub">Held-out week 28 Nov to 4 Dec 2026, after Timestral's release: 28 moments × 30 alerts, ${fmt(bt.stations)} stations, protocol frozen first (PROTOCOL.md, sha256 ${bt.protocol_sha256.slice(0, 8)}). One other held-out moment (1 Dec 08:00) ran once as a smoke test before the rules; nothing changed after it.</p></div></div>
   <div class="verdicts" id="verdicts">
     <div class="prov plain"><span class="pill">${icon("check", 14)}Forecast: pass line met</span><br>Precision above “fewest bikes now” <b>and</b> 60-minute error at most 0.9 of it. Gap +${Math.round((T.precision - P.precision) * 1000) / 10} points (95% CI ${EV.diff_ci95.map(v => (v * 100).toFixed(1)).join(" to ")}); error ratio ${bt.mae60_ratio_vs_persistence} (CI ${EV.ratio_ci95.map(v => v.toFixed(3)).join(" to ")}). Only Vide is scored.</div>
+    <div class="prov plain" id="momentbox"><b>${olab(o)}</b>${S.evalFrom === "plan" ? " (from your plan's receipt)" : ""}<br>Timestral alerts hit <b>${c.hits.timestral} of 30</b> (fewest bikes ${c.hits.persistence}, random ${c.hits.random}); ${c.positives} ran out. No-bike station-minutes, network: ${fmt(arms.none.zero_bike_min)} no action · ${fmt(arms.greedy.zero_bike_min)} greedy · ${fmt(arms.llm.zero_bike_min)} gpt-4.1${arms.llm.status === "invalid" ? " (<b>invalid after retry</b>, counted as no moves)" : ""}. <a class="link" href="#ec" data-jump>Recorded case below</a></div>
     <div class="prov plain" id="agentverdict"><span class="pill warn">${icon("warn", 14)}Agent: mixed, worse on empty stations</span><br>Against greedy, gpt-4.1 (stand-in) was worse on no-bike minutes, <b>+${zb.mean_per_origin} station-minutes per moment</b> (${ci(zb.ci95)}), and better on no-free-dock minutes, <b>${nd.mean_per_origin}</b> (${ci(nd.ci95)}). ${ag.per_arm.llm.status.invalid} of 28 plans stayed invalid after one retry and counted as no moves.</div>
   </div>
   <div class="evalgrid">
@@ -528,9 +553,14 @@ function renderEval() {
         <tr><td>No action</td><td class="n">${fmt(arms.none.zero_bike_min)}</td></tr>
         <tr><td>Greedy, ${arms.greedy.moves.length} moves</td><td class="n">${fmt(arms.greedy.zero_bike_min)}</td></tr>
         <tr><td>LLM stand-in, ${arms.llm.status === "invalid" ? `<span class="tag">invalid after retry</span>` : `${arms.llm.moves.length} moves${arms.llm.attempts > 1 ? ", after retry" : ""}`}</td><td class="n">${fmt(arms.llm.zero_bike_min)}</td></tr></tbody></table>
-      <p class="cap">${arms.llm.status === "invalid" ? `Last rejection: ${esc(arms.llm.reason)}. ` : ""}${traceLink(arms.llm, "LLM trace for this moment")}</p></div></div>
+      <h3 style="margin:14px 0 4px;font-size:.86rem">Recorded gpt-4.1 case ${fixture("read-only")}</h3>
+      <p class="approx" style="margin:0 0 4px">From the A2 evaluation (agent_eval.parquet). It cannot be approved; a plan to act on is a fresh run on the Plan tab.</p>
+      <ul class="attempts" style="font-size:.8rem">${arms.llm.rejected.map((r, i) => `<li><span class="who">Attempt ${i + 1}</span><span>validator rejected: ${esc(r)}</span></li>`).join("")}${arms.llm.status === "proposed" ? `<li><span class="who">Attempt ${arms.llm.attempts}</span><span>passed: ${arms.llm.moves.length} moves, ${arms.llm.bikes} bikes</span></li>` : ""}</ul>
+      ${arms.llm.rationale ? `<p class="clamp" style="font-size:.8rem;margin:6px 0" title="${esc(arms.llm.rationale)}">“${esc(arms.llm.rationale)}”</p>` : ""}
+      <p class="cap">${traceLink(arms.llm, "LLM trace for this moment", true)}</p></div></div>
   </div>`;
-  $("#ec").onchange = e => { S.evalCase = +e.target.value; renderEval(); };
+  $("#ec").onchange = e => { S.evalCase = +e.target.value; S.evalFrom = ""; renderEval(); };
+  $("#eval [data-jump]").onclick = e => { e.preventDefault(); $("#ec").scrollIntoView({ block: "center" }); };
 }
 function precisionChart(al, ci, n) {
   const rows = [["timestral", "Timestral"], ["persistence", "Fewest bikes now"], ["seasonal_week", "Same time last week"], ["random", "Random 30"]];
@@ -578,7 +608,7 @@ function armChart(pr) {
     let s = `<text x="${x0}" y="12" font-size="12" font-weight="700" fill="var(--ink)">${title}</text>`;
     s += ticks.map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="22" y2="${22 + rows.length * 42}" stroke="${v === 0 ? "var(--ink-2)" : "#eceef2"}"/><text x="${x(v)}" y="${22 + rows.length * 42 + 14}" text-anchor="middle" font-size="11" fill="#5f6673">${v > 0 ? "+" : ""}${v}</text>`).join("");
     rows.forEach(([, d], i) => {
-      const r = d[key], yy = 22 + i * 42 + 25, c = r.ci95, sg = v => `${v > 0 ? "+" : ""}${v}`, half = 66;
+      const r = d[key], yy = 22 + i * 42 + 25, c = r.ci95, sg = v => `${v > 0 ? "+" : ""}${v.toFixed(1)}`, half = 66;
       s += `<line x1="${x(c[0])}" x2="${x(c[1])}" y1="${yy}" y2="${yy}" stroke="var(--ink)" stroke-width="1.6"/><line x1="${x(c[0])}" x2="${x(c[0])}" y1="${yy - 6}" y2="${yy + 6}" stroke="var(--ink)" stroke-width="1.6"/><line x1="${x(c[1])}" x2="${x(c[1])}" y1="${yy - 6}" y2="${yy + 6}" stroke="var(--ink)" stroke-width="1.6"/>`;
       s += `<circle cx="${x(r.mean_per_origin)}" cy="${yy}" r="5.5" fill="var(--ink)" stroke="#fff" stroke-width="1.5"/><text x="${Math.min(Math.max(x(r.mean_per_origin), x0 + half), x0 + w - half)}" text-anchor="middle" y="${yy - 10}" font-size="11.5" fill="var(--ink)"><tspan font-weight="700">${sg(r.mean_per_origin)}</tspan> (${sg(c[0])} to ${sg(c[1])})</text>`;
     });
@@ -595,34 +625,31 @@ function armChart(pr) {
 }
 
 /* ========== (e) ACTION LOG ========== */
-/* Recorded proposals for the three showcase moments, plus every decision made in this session.
-   Each row carries the proposal id it belongs to; no row is hardcoded as approved. */
+/* Only real session events: proposals from Ask (or the greedy fallback) and Approve/Reject clicks. */
 function logRows() {
-  const model = "openai:gpt-4.1", rows = [];
-  for (const [o, t] of [[RETRIED, "07:00:41"], [FAILED, "07:00:38"], [MON, "07:00:52"]]) {
-    const A = AG[o].llm, id = pid(o, "llm");
-    if (A.status === "invalid") rows.push([o, t, id, "invalid", "guardrail", `2 attempts: ${A.rejected.join("; then ")}`, A, false]);
-    else rows.push([o, t, id, "proposed", `agent:${model}`, `${A.moves.length} moves, ${A.bikes} bikes${A.attempts > 1 ? `, after 1 retry (${A.rejected[0]})` : ""}`, A, false]);
-  }
-  for (const d of Object.values(S.decisions)) {
-    const A = AG[d.origin][d.arm];
-    if (d.arm === "greedy") rows.push([d.origin, `${d.at}:05`, d.id, "proposed", "greedy rule", `${d.moves} moves, ${d.bikes} bikes, no model`, null, true]);
-    else if (!rows.some(r => r[2] === d.id)) rows.push([d.origin, `${d.at}:05`, d.id, "proposed", `agent:${model}`, `${d.moves} moves, ${d.bikes} bikes`, A, false]);
+  const rows = [];
+  for (const p of S.proposals) {
+    const A = p.A;
+    if (p.status === "invalid") rows.push([p.origin, `${p.at}:20`, p.id, "invalid", "guardrail", `2 attempts: ${A.rejected.join("; then ")}`, p]);
+    else rows.push([p.origin, `${p.at}:20`, p.id, "proposed", p.kind === "greedy" ? "greedy rule" : `agent:${p.model}`, `${A.moves.length} moves, ${A.bikes} bikes${p.kind === "greedy" ? `, no model${p.why ? ` (${p.why.split(";")[0]})` : ""}` : A.attempts > 1 ? `, after 1 retry (${A.rejected[0]})` : ""}`, p]);
+    const d = S.decisions[p.id];
+    if (!d) continue;
     if (d.event === "approved") {
-      rows.push([d.origin, `${d.at}:10`, d.id, "approved", `human:${d.who}`, `typed “approve ${d.id}”`, null, true]);
-      rows.push([d.origin, `${d.at}:11`, d.id, "executed_dry_run", "system", `${d.moves} moves, ${d.bikes} bikes recorded, no truck sent`, null, true]);
-    } else rows.push([d.origin, `${d.at}:10`, d.id, "rejected", `human:${d.who}`, `reason: “${d.why}”`, null, true]);
+      rows.push([p.origin, `${d.at}:40`, p.id, "approved", `human:${d.who}`, `typed “approve ${p.id}”`, null]);
+      rows.push([p.origin, `${d.at}:41`, p.id, "executed_dry_run", "system", `${A.moves.length} moves, ${A.bikes} bikes recorded, no truck sent`, null]);
+    } else rows.push([p.origin, `${d.at}:40`, p.id, "rejected", `human:${d.who}`, `reason: “${d.why}”`, null]);
   }
   return rows.sort((a, b) => (a[0] + a[1]) < (b[0] + b[1]) ? -1 : 1);
 }
 const STAMP = { proposed: ["prop", "proposed"], invalid: ["inv", "invalid"], approved: ["ok", "approved"], rejected: ["no", "rejected"], executed_dry_run: ["dry", "dry run"] };
 function renderLog() {
   const all = logRows(), rows = all.filter(r => S.logFilter === "all" || r[3] === S.logFilter);
+  const trace = p => !p ? `<span class="muted">no model call</span>` : p.kind === "greedy" ? `<span class="muted">no model, no trace</span>` : traceLink(p.A, "Langfuse", p.traced);
   $("#log").innerHTML = `<div class="head"><div><p class="lead">${all.length} events, ${all.filter(r => r[3] === "executed_dry_run").length} dry run, <span class="v">0</span> real truck moves.</p>
-    <p class="sub">Every proposal, check, decision and dry run, in order, from the ClickHouse table vp.action_log (Store.events()). Every row names the proposal id it belongs to. Nothing is deleted: a rejected plan stays, stamped.</p></div></div>
+    <p class="sub">Every proposal, check, decision and dry run, in order, from the ClickHouse table vp.action_log (Store.events()). Every row names the proposal id it belongs to. Nothing is deleted: a rejected plan stays, stamped. Recorded evaluation answers are not here; they live in Evaluation.</p></div></div>
     <div class="sheet"><header><h2>Events</h2><span role="group" aria-label="Filter events" style="margin-left:auto;display:inline-flex;gap:6px;flex-wrap:wrap">${["all", "proposed", "invalid", "approved", "rejected", "executed_dry_run"].map(f => `<button class="btn ghost sm" data-f="${f}" aria-pressed="${S.logFilter === f}">${f === "all" ? "All" : STAMP[f][1]}</button>`).join("")}</span></header>
-    <div class="body"><table id="logtable"><colgroup><col style="width:178px"><col style="width:86px"><col style="width:110px"><col style="width:170px"><col><col style="width:190px"></colgroup><thead><tr><th>Moment, time</th><th>Plan</th><th>Event</th><th>Actor</th><th>Detail</th><th>Trace</th></tr></thead><tbody>${rows.map(r => `<tr data-pid="${r[2]}" data-ev="${r[3]}"><td class="n" style="text-align:left">${olab(r[0]).replace(/, \d\d:\d\d$/, "")}, ${r[1]}</td><td><code>${r[2]}</code></td><td><span class="stamp ${STAMP[r[3]][0]}">${STAMP[r[3]][1]}</span></td><td>${esc(r[4])}${r[7] ? ` ${fixture("this session")}` : ""}</td><td>${esc(r[5])}</td><td>${r[6] ? traceLink(r[6], "Langfuse") : `<span class="muted">no model call</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="padding:20px">No ${STAMP[S.logFilter][1]} events yet.</td></tr>`}</tbody></table>
-    <p class="approx">Proposed and invalid rows carry the recorded gpt-4.1 answers, reasons and Langfuse traces from the A2 evaluation (results/agent_eval.parquet). Plan ids and clock times are samples; the app reads them from vp.action_log. Rows marked “this session” come from decisions made on the Plan tab.</p></div></div>`;
+    <div class="body"><table id="logtable"><colgroup><col style="width:178px"><col style="width:86px"><col style="width:110px"><col style="width:170px"><col><col style="width:190px"></colgroup><thead><tr><th>Moment, time</th><th>Plan</th><th>Event</th><th>Actor</th><th>Detail</th><th>Trace</th></tr></thead><tbody>${rows.map(r => `<tr data-pid="${r[2]}" data-ev="${r[3]}"><td class="n" style="text-align:left">${olab(r[0]).replace(/, \d\d:\d\d$/, "")}, ${r[1]}</td><td><code>${r[2]}</code></td><td><span class="stamp ${STAMP[r[3]][0]}">${STAMP[r[3]][1]}</span></td><td>${esc(r[4])}</td><td>${esc(r[5])}</td><td>${r[3] === "proposed" || r[3] === "invalid" ? trace(r[6]) : `<span class="muted">no model call</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="padding:20px">${all.length ? `No ${STAMP[S.logFilter][1]} events yet.` : "No events yet. Rows appear when a plan is proposed on the Plan tab and when someone approves or rejects it."}</td></tr>`}</tbody></table>
+    <p class="approx">Plan ids and clock times are wireframe samples; the app reads them from vp.action_log.</p></div></div>`;
   $("#log").querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.logFilter = b.dataset.f; renderLog(); });
 }
 

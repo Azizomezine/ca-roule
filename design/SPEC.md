@@ -1,4 +1,20 @@
-# Vide/Plein dashboard: build spec for `app.py` (round 3)
+# Vide/Plein dashboard: build spec for `app.py` (round 4)
+
+## D4 (lead, round 4): the Plan tab always makes a fresh agent run
+
+```python
+FROZEN = "20261205T045046Z-663b8c"                      # results/backtest.json run_id
+snap = agent.Snapshot.from_risk(origin, store.risk_at(origin, run_id=FROZEN))
+res = agent.propose(store, tracer, origin, snap=snap)   # never executes; one new proposal id
+```
+
+1. Each **Ask** or **Ask again** is a new `propose()` call and a new proposal id. The validator retry stays under that id (attempt 1, attempt 2).
+2. The greedy fallback is its own proposal: own id, author "greedy rule", no model, no trace, logged as `proposed` when it is proposed. Its label says why it appeared, e.g. "gpt-4.1 plan {id} rejected twice; showing the greedy rule's plan"; "No model key" only when there is no key.
+3. Approve, Reject, receipt, what-if (`simulate.replay` on the exact approved moves) and log rows key on that id. Decision inputs live in `st.session_state[f"decide:{id}"]`, so switching moment or proposal starts with empty inputs and Reject disabled.
+4. Recorded gpt-4.1 cases (`results/agent_eval.parquet`) are **read-only**: they appear only in the Evaluation per-moment inspector (moves, rationale, attempts, validator reasons, trace link), never with Approve or Reject, and never in the action log.
+5. Model and trace labels come from the proposal (`res["llm_model"]`, `res["traced"]`), not from the current model setting. An untraced run says "Not traced" everywhere.
+6. In the wireframe, a fresh run's content is the recorded answer for that moment, tagged "example of a fresh run (recorded 05 Dec 04:50)". The cream review strip only switches views; it never writes a proposal, decision or log row (screen check 5).
+
 
 Reference: `design/wireframe.html` (open it in a browser; the cream strip under the top bar
 switches states and is review tooling, not part of the app). Script: `design/wireframe.js`.
@@ -35,8 +51,8 @@ drives the page and asserts behaviour. See "Data check" and "Screen checks" at t
 | Change | Why |
 |---|---|
 | Add `approval.reject(store, action_id, name, reason)`: logs `rejected`, actor `human:{name}`, payload `{"reason": reason}` | `approval.decide` logs `approved` whenever the text equals the phrase, so a reason typed as "approve {id}" would approve. Reject must never go through `decide`. |
-| Add `run_id` to `Store.risk_at(origin, run_id=None)` and `Store.band(origin, ids, run_id=None)`; the app passes `backtest.json` `run_id` (`20261205T045046Z-663b8c`) | Both read `max(run_id)` today, so a later run would silently change Replay while Evaluation still quotes the frozen one. |
-| In `app.py`, wrap `agent.propose` in `try/except (httpx.HTTPError, UntracedRunError)` | `propose` raises on a provider timeout or HTTP error; the Provider error state needs it caught. |
+| Add `run_id` to `Store.risk_at(origin, run_id=None)`, `Store.band(origin, ids, run_id=None)` and `Store.origins(split, run_id=None)`; the app passes `backtest.json` `run_id` (`20261205T045046Z-663b8c`) to all three | Both read `max(run_id)` today, so a later run would silently change Replay while Evaluation still quotes the frozen one. |
+| In `app.py`, wrap `agent.propose` and tell three failures apart: `httpx.TimeoutException` (timeout), other `httpx.HTTPError` (HTTP status), `tracing.UntracedRunError` or a Langfuse client error (tracing) | each has its own state and copy; a tracing failure is not a model failure. |
 | Check `len(snap.candidates) == 0` before calling `propose` | the No legal moves state never reaches the provider and logs nothing. |
 
 ## Shared frame
@@ -111,7 +127,7 @@ fault = ((rt.docks_now == 0) & (rt.bikes_now <  rt.capacity)).sum()
 | Vide table | top 4 (so both tables fit the first view at 1280x800) with `bikes_now > 0` by `p_empty_60`: square, name, bikes now, "in 60 min" `q10_60` to `q90_60` bikes, **Peak 15-min risk** |
 | Plein table | top 4 with `docks_now > 0` by `p_full_60`: docks now, `capacity - q90_60` to `capacity - q10_60` docks, Peak 15-min risk |
 
-States: Loading: `st.status("Forecasting 1,290 stations on CPU, about 40 s")` with three steps (feed, ClickHouse, Timestral); cache `st.cache_data(ttl=600)` keyed on the 15-min slot. Feed unavailable: catch `live.FeedUnavailable`; red callout with each source's outcome (`velib_gbfs: HTTP 403`, open data: timeout 30 s, from `live._get`), **Try again** calls `st.cache_data.clear()` for that function and `st.rerun()` (wired in the wireframe: it goes to loading, then the map), and "Watch last week's replay instead". Never show old data under a Live label.
+States: Loading: `st.status("Forecasting 1,290 stations on CPU, about 40 s")` with three steps (feed, ClickHouse, Timestral); cache `st.cache_data(ttl=600)` keyed on the 15-min slot. Feed unavailable: catch `live.FeedUnavailable`; red callout with each source's outcome (`velib_gbfs: HTTP 403`, open data: timeout 30 s, from `live._get`), **Try again** and **Refresh the live forecast** are always a fresh fetch judged on the real clock: `st.cache_data.clear()` for that function and `st.rerun()`. The recorded 05:04 snapshot is a separate, labelled action, **Show the recorded example (05:04)**, never the result of a refresh. Never show old data under a Live label.
 
 ## (b) Replay last week: one frozen cohort
 
@@ -119,12 +135,16 @@ Screens: `replay-0700.png`, `replay-0730.png`, `replay-0800.png`, `replay-other-
 
 Replay and Evaluation read the **same run** as `results/backtest.json`, called on screen "the
 frozen backtest's scored cohort". All 28 moments are interactive. Footnote under the page: the
-cohort keeps only `eligible` stations (next 2 h fully recorded); this set aside 100 rows with
-bikes at the forecast moment over the 28 moments. **Operational (Live) alert selection must not
+cohort keeps only `eligible` stations, as in `videplein/backtest.py`: `eligible = (bikes_now > 0) & seen`,
+where `seen` = at least one reading in the four scored 15-min slots. That set aside 100 rows with
+bikes but no reading, over the 28 moments. Times are slot ends: `forecast_steps.target_ts` is the
+slot start, so step k shows as `target_ts + 15 min` ("empty by 07:30" = a zero in the slot ending
+07:30), and the reveal buttons 07:30 / 08:00 / 09:00 are the ends of slots 2, 4 and 8. The
+headline puts "61 ran out in the scored cohort" next to "22 of 30". **Operational (Live) alert selection must not
 use the `eligible` filter**: it needs the future, which Live does not have.
 
 ```python
-origins = store.origins("holdout")                  # 28 timestamps, Paris time
+origins = store.origins("holdout", run_id=FROZEN)    # 28 timestamps, Paris time; run_id is a required code change
 rt = store.risk_at(origin, run_id=BT_RUN_ID)         # columns of results/replay.parquet; run_id is a required code change
 el = rt[rt.eligible].sort_values(["p_empty_60", "station_id"], ascending=[False, True])
 flagged = el.head(30)                                # reproduces backtest per_origin hits for all 28
@@ -146,20 +166,20 @@ The four manual reveal steps are required; animated Play (`@st.fragment(run_ever
 
 ## (c) Plan and approve
 
-Screens: `plan-empty`, `plan-loading`, `plan-no-moves`, `plan-provider-error`, `plan-proposed`,
-`plan-retried`, `plan-rejected-twice`, `plan-human-rejected`, `plan-approved`, `plan-no-key`,
-`plan-openai-untraced`, `plan-mistral-preview` (all `.png`).
+Screens: `plan-empty`, `plan-loading`, `plan-no-moves`, `plan-timeout`, `plan-http-error`,
+`plan-tracing-error`, `plan-proposed`, `plan-retried`, `plan-rejected-twice`, `plan-greedy-fallback`,
+`plan-human-rejected`, `plan-approved`, `plan-no-key`, `plan-openai-untraced`, `plan-mistral-preview`
+(all `.png`). Every state follows D4.
 
-The wireframe shows **real gpt-4.1 answers** from `results/agent_eval.parquet` (A2):
+As examples of fresh runs the wireframe reuses the recorded gpt-4.1 answers from `results/agent_eval.parquet` (A2):
 proposed = Mon 30 Nov 07:00 (valid first time, 6 moves, 24 bikes, 75 candidates);
 retried = Tue 1 Dec 07:00 (first answer: "Belleville - Pyrénées would give more than its 4
 spare bikes", second passed); rejected twice = Fri 4 Dec 07:00 ("Mûriers - Père Lachaise
 would give more than its 7 spare bikes", then "Place de Passy is served twice"). Rationale,
-confidence, trucks and trace URLs are the recorded ones. Plan ids (`pid(moment, arm)`, a stable sample hash) and the operator name are
+confidence, trucks and trace URLs are the recorded ones. Plan ids (a sample hash, new on every Ask) and the operator name are
 samples; the app uses `res["id"]`.
 
-**Proposal identity (D3).** The page holds one selected proposal: `st.session_state["plan"] = res`
-for the selected moment. The header, the phrase, the receipt, the what-if and every log row read
+**Proposal identity (D3, D4).** The page holds the latest proposal per moment: `st.session_state["plan"][origin] = res`. The header, the phrase, the receipt, the what-if and every log row read
 `res["id"]` and `res["bikes_total"]` from that object; nothing is keyed by tab state. Retried
 example: approving Tue 1 Dec's plan shows its own id and 27 bikes in the header, receipt and log.
 Fixtures (No legal moves, Provider error, Mistral preview) have no Approve control.
@@ -172,28 +192,26 @@ snap = agent.Snapshot.from_risk(origin, rt)
 if not snap.candidates: show_no_moves()                 # before any provider call
 else:
     try: res = agent.propose(store, tracer, origin, snap=snap, allow_untraced=not tracer.enabled)
-    except (httpx.HTTPError, tracing.UntracedRunError) as e: show_provider_error(e)
+    except httpx.TimeoutException: show_failure("timeout")
+    except httpx.HTTPError as e: show_failure("http", e)
+    except tracing.UntracedRunError as e: show_failure("tracing", e)
+# proposed: res["id"], status, moves, bikes_total, rationale, confidence, llm_model, attempts,
+#           rejected_reasons (list), trucks, truck_assumptions, trace_id, trace_url, traced
+# invalid:  res["id"], status, reason, reasons (list), attempts, llm_model, trace_id, trace_url
 ```
 
 `allow_untraced=True` only when Langfuse is off, and then the plan is labelled "Not traced".
 Langfuse trace links open only for someone signed in to the project, so every link reads
 "Langfuse trace (sign-in needed)"; the presenter signs in before the demo.
 
-```python
-res = agent.propose(store, tracer, origin)   # never executes
-# proposed: res["id"], status, moves, bikes_total, rationale, confidence, llm_model, attempts,
-#           rejected_reasons (list), trucks, truck_assumptions, trace_id, trace_url, traced
-# invalid:  res["id"], status, reason, reasons (list), attempts, llm_model, trace_id, trace_url
-```
-
 Layout, top to bottom in the right column (decision is above the fold at 1280x800):
 
 1. **Plan card** header: "Plan {id}", stamp (proposed / approved + dry run logged / rejected / invalid x2 / preview), "by {model label} · confidence {res['confidence']}".
 2. **Attempts list**, one row per model call: `rejected_reasons[i]` rows ("Attempt i: gpt-4.1 answered; validator rejected: {reason}. The model was told why.") then the passing attempt ("validator: 6 of 6 moves legal, no receiver twice, no donor overdrawn"). Under it: "One trace per run; it holds both calls and both checks" and the link `res["trace_url"]` + "(sign-in needed)" when `res["traced"]`, else amber "Not traced: Langfuse is off". The trace is per run: `agent.propose` opens one trace with `llm.chat` and `llm.chat.retry` generations, so the link label names both attempts.
-3. **Trucks, then the model's words**, above the decision: one line per truck, "Truck 1 starts 07:19 at its first donor, last drop 08:37" (start = `leave_by_min`, last drop = max of `leave_by_min + eta_min` over its drops), then "The clock starts at the first donor; the depot leg is not modelled." Then the rationale in quotes, clamped to 3 lines (full text on hover).
-4. **Decision**, directly under it: `st.text_input("Your name")`, `st.text_input(f"Type exactly: approve {id}")`, `st.button("Approve dry run", disabled=typed != approval.confirmation_phrase(id) or not name)`; second row `st.text_input("Or reject, with a reason")` + `st.button("Reject", disabled=not (name and reason))`. Approve: `approval.decide(store, id, name, typed)` then `approval.execute(store, id)`. Reject: `approval.reject(store, id, name, reason)` (required code change, see D3); never `decide`, which would approve a reason that happens to equal the phrase. Plain page flow, no sticky footer.
+3. **Trucks, then the model's words**, above the decision: one line per truck, "Truck 1: 10 bikes, starts 07:19 at its first donor, last drop 08:37, every drop before its deadline" (start = `leave_by_min`, last drop = max of `leave_by_min + eta_min` over its drops). When `late_min > 0` the line is red with a warning icon: "Truck 1: 15 bikes, ..., **25 min late** for a deadline" (Friday's greedy fallback). Then "The clock starts at the first donor; the depot leg is not modelled." Then the rationale in quotes, clamped to 3 lines (full text on hover).
+4. **Decision**, directly under it: `st.text_input("Your name")`, `st.text_input(f"Type exactly: approve {id}")`, `st.button("Approve dry run", disabled=typed.strip() != approval.confirmation_phrase(id) or not name.strip())`, matching `approval.decide`, which compares `typed.strip()` exactly: spaces at the ends are ignored, case is not (the hint under the buttons says so); second row `st.text_input("Or reject, with a reason")` + `st.button("Reject", disabled=not (name and reason))`. Approve: `approval.decide(store, id, name, typed)` then `approval.execute(store, id)`. Reject: `approval.reject(store, id, name, reason)` (required code change, see D3); never `decide`, which would approve a reason that happens to equal the phrase. Plain page flow, no sticky footer.
 5. **Receipts**: approved: green "Plan **{id}** approved by **{name}** at {time}. Dry run: {n} moves, {bikes} bikes written to vp.action_log. No truck received anything." Rejected: red "Plan **{id}** rejected by **{name}** at {time}: "{reason}". Logged as rejected; no dry run, nothing sent. A new request gets a new proposal id." Both end with **Compare with greedy across 28 moments** (D2).
-6. **What-if** (approved only), titled "What would plan {id} have changed?": big "450 to 15" no-bike station-minutes at the **N stations this plan touches**, N = `len({from_id} | {to_id})` from the moves (12 on Mon 07:00 = 6 receivers + 6 donors; 11 on 28 Nov 12:00 and 30 Nov 12:00, where one donor serves two moves). "The 15 includes 15 min at donors the plan emptied." Whole network, three numbers side by side: "9,045 no action · 8,610 this plan · 8,520 greedy plan" (Monday; the comparator is honest that greedy did better), and no free dock "3,015 · 3,015 · {greedy}". Beside the numbers, two assumptions: **Delivery timing** (the simulation adds every move from the slot after the origin, `arrive_after=1`, while the trucks would arrive 07:14 to 08:37, so it is a best case) and **Riders unchanged** (A2's `replay_caveat`). The headline becomes "Dry run logged by {name}. Simulated minutes with no bikes: 450 to 15 at the 12 stations touched."
+6. **What-if** (approved only), inside the plan card right under the receipt so the big number, the network line and the timing assumption are all above y=800 at 1280x800 (screen check). Titled "What would plan {id} have changed?": big "450 to 15" no-bike station-minutes at the **N stations this plan touches**, N = `len({from_id} | {to_id})` from the moves (12 on Mon 07:00 = 6 receivers + 6 donors; 11 on 28 Nov 12:00 and 30 Nov 12:00, where one donor serves two moves). "The 15 includes 15 min at donors the plan emptied." Whole network, three numbers side by side: "9,045 no action · 8,610 this plan · 8,520 greedy plan" (Monday; the comparator is honest that greedy did better), and no free dock "3,015 · 3,015 · {greedy}". Beside the numbers, two assumptions: **Delivery timing** (the simulation adds every move from the slot after the origin, `arrive_after=1`, while the trucks would arrive 07:14 to 08:37, so it is a best case) and **Riders unchanged** (A2's `replay_caveat`). The headline becomes "Dry run logged by {name}. Simulated minutes with no bikes: 450 to 15 at the 12 stations touched."
 7. **Truck routes**: one table per truck from `res["trucks"]`: header "leave by {leave_by HH:MM} · {bikes} bikes · {road_km} km · on time / {late_min} min late"; rows = drop stops in order: #, from (donor) with square, to with square, bikes, **arrive** = `leave_by_min + eta_min` after the origin, **due** = `deadline_min` after the origin; when `deadline_min >= 120` (horizon fallback, e.g. Clichy - Douai on Mon 07:00) show "not within 2 h": not forecast to run out within the 2 h horizon. Footer from `res["truck_assumptions"]`: 15 km/h, roads 1.3 x straight line, 5 min a stop.
 
 Map: zoom to the move endpoints plus about 1.5 km; donor small ring, line, receiver numbered disc (truck 1 filled, truck 2 outlined) from `agent.moves_frame(res["moves"], risk_df)`.
@@ -205,7 +223,9 @@ States:
 | No plan | nothing proposed for this origin | one sentence, "Ask gpt-4.1 stand-in" button |
 | Asking | during `propose` | `st.status` with the trace steps. **No Cancel**: Streamlit cannot discard an in-flight `httpx.post` (timeout 120 s in `agent.py`), so the copy says so |
 | No legal moves | `len(snap.candidates) == 0` | info callout, model not called, nothing logged; the header and body both say 0 legal moves. FIXTURE: none of the 28 moments had zero candidates (fewest 33) |
-| Provider error | `httpx` timeout or HTTP error from the model call | red callout "OpenAI did not answer within 120 s", Try again, "Show the greedy plan for this moment". No trace link unless the failed run opened one. FIXTURE: `propose` raises today; the app must catch it |
+| Timeout | `httpx.TimeoutException` | "OpenAI did not answer within 120 s", Try again (new run), "Show the greedy plan for {time}" (a greedy proposal labelled "OpenAI timed out; showing the greedy rule's plan"). FIXTURE |
+| HTTP error | other `httpx.HTTPError` | "OpenAI answered HTTP 429 (rate limited)", same buttons. FIXTURE |
+| Tracing error | `UntracedRunError` or Langfuse client error | "Langfuse did not accept the trace ... Not a model failure", same buttons. FIXTURE. None of the three shows a trace link unless the failed run opened one |
 | Proposed | `status == "proposed"`, attempts 1 | as above |
 | Retried | `status == "proposed"`, `attempts == 2` | the rejected attempt row stays visible above the passing one |
 | Rejected twice | `status == "invalid"` | both reasons as attempt rows, red "Rejected twice; counted as no moves", Ask again, "Show the greedy plan for {time}", which stays on the same moment |
@@ -222,6 +242,7 @@ Screens: `eval.png`, `eval-case-invalid.png`.
 | Component | Content and source |
 |---|---|
 | Headline | "446 of 840 Timestral alerts hit (53% vs 40% for "fewest bikes now")." `backtest.json` `alert_budget.methods` |
+| Moment summary | third box in the verdict row: the selected moment (from the receipt, the replay, or the inspector), its hits vs fewest bikes and random, and network no-bike minutes for no action, greedy and gpt-4.1, with "invalid after retry" when so. Above the fold at 1280x800 (screen check) |
 | Sub line | held-out week, 28 moments x 30 alerts, 1,285 stations, protocol frozen first (PROTOCOL.md, sha256 8cf5c644); "One other held-out moment (1 Dec 08:00) ran once as a smoke test before the rules; nothing changed after it." |
 | Verdict row | two boxes side by side under the headline (D1): left the forecast pass line, right the agent verdict, amber pill "Agent: mixed, worse on empty stations" |
 | Pass-line box | gap +13.1 points, 95% CI 8.0 to 18.2 (`added_after_protocol.bootstrap.precision_at_30_timestral_minus_persistence`); error ratio 0.783, CI 0.727 to 0.846 (`...mae60_ratio_timestral_over_persistence`); "Only Vide is scored; Plein is not in the backtest." |
@@ -229,7 +250,7 @@ Screens: `eval.png`, `eval-case-invalid.png`.
 | Error chart | MAE by horizon; Timestral solid, persistence dashed, same time last week dotted; direct label at 60 min "1.77 vs 2.27 bikes" |
 | Calibration | title "Raw scores understated run-out risk" (raw mean score 3.7% vs 5.8% observed, `calibration.json` `test.raw.mean_pred` vs `test.positive_rate`); axes "Peak 15-min score (raw) or calibrated probability" / "Observed run-out within the hour"; raw bins (red filled) and isotonic bins (grey open), bins with 30+ rows, from `calibration.json` `test.raw.bins` / `test.isotonic.bins`; callout "said 25%, 38% ran out"; caption ECE 0.0212 to 0.0020, coverage 78% |
 | Agent chart | paired differences, mean per moment with 95% CI, two panels (no bikes, no free dock), three rows: greedy minus none (-237.3 / -4.3), LLM minus none (-190.2 / -25.2), LLM minus greedy (+47.1 / -20.9). Each mean is printed with its CI endpoints above the interval, e.g. "+47.1 (+12.9 to +85.7)". Source `agent_eval.json` `paired`. Totals table under it: network station-minutes per arm (243,180 / 236,535 / 237,855 no bikes). Caption names the stand-in, the 4 invalid plans counted as no moves, retry fixed 6 of 10, and `replay_caveat` |
-| Case inspector | selectbox over 28 moments (invalid LLM moments tagged in the option text); hits for the four methods, then network no-bike minutes per arm, LLM row tagged "invalid after retry" with the last reason, link to that moment's trace |
+| Case inspector | selectbox over 28 moments (invalid LLM moments tagged in the option text); hits for the four methods, network no-bike minutes per arm, then the **recorded gpt-4.1 case, read-only** (D4): attempts with validator reasons, rationale, trace link. No Approve or Reject |
 
 No placeholder bars. Plotly: `error_x` with `thickness=1.6, width=6, color=ink`.
 
@@ -246,7 +267,7 @@ Screen: `log.png`. `store.events()`: `ts`, `id`, `event`, `actor`, `payload`.
 | Detail | proposed: "{n} moves, {bikes} bikes", plus "after 1 retry ({rejected_reasons[0]})" when `attempts > 1`; invalid: "2 attempts: {reasons joined by '; then '}"; approved: typed phrase; rejected: the reason; dry run: "n moves recorded, no truck sent" |
 | Trace | `payload["trace_url"]` (proposed) or `tracer.trace_url(payload["trace_id"])` (invalid); "no model call" for human and system rows |
 
-Filter: `st.segmented_control` over `event`. Every row carries the proposal id it belongs to. In the wireframe the proposed and invalid rows are the recorded eval answers and traces; decision rows exist only for decisions made on the Plan tab in that session (tagged "this session"); nothing is pre-filled as approved.
+Filter: `st.segmented_control` over `event`. Every row carries the proposal id it belongs to. Only real events: proposals from Ask (and greedy fallbacks), and Approve or Reject clicks. Recorded evaluation answers never appear here (D4). Empty state: "No events yet. Rows appear when a plan is proposed on the Plan tab and when someone approves or rejects it."
 
 ## 1280x800
 
@@ -259,7 +280,8 @@ Filter: `st.segmented_control` over `event`. Every row carries the proposal id i
 ## Data check
 
 `uv run python design/extract_data.py --check` recomputes these from the results files and
-fails on any mismatch. A row with no reference value fails (round 2 let it pass). 99 rows,
+fails on any mismatch. A row with no reference value fails (round 2 let it pass). It checks
+`data.js` against `results/`; what the browser shows is checked separately (Screen checks). 99 rows,
 all passed on 2026-12-05 at 07:31:
 
 | Shown | Value | Source |
@@ -287,19 +309,32 @@ all passed on 2026-12-05 at 07:31:
 ## Screen checks
 
 `bash design/check_screens.sh` drives `wireframe.html` with agent-browser and exits 1 on any
-failure (10 assertions, all passed on 2026-12-05 at 07:30). The app build should repeat them
-against Streamlit:
+failure (15 assertions, all passed on 2026-12-05 at 07:50). Displayed numbers are compared with
+`design/display_refs.py`, which recomputes them from `results/` and never reads `data.js`:
+446 of 840, 446 · 53%, 336 · 40%, 205 · 24%, 58 · 7%, error ratio 0.783 (CI 0.727 to 0.846),
+gap CI 8.0 to 18.2, +47.1 (95% CI 12.9 to 85.7), -20.9 (95% CI -35.4 to -8.0), the chart labels
+with their CI ends, 4 of 28 invalid, 22 of 30, 61 in the scored cohort, 450 to 15, and
+9,045 / 8,610 / 8,520. The app build should repeat them against Streamlit.
 
 1. Default tab is Replay at Mon 30 Nov 07:00.
-2. The reveal button opens Plan for the same moment.
-3. Approving the retried plan: header id = receipt id = log id, receipt says 27 bikes, the log has proposed, approved and dry run for that id and exactly one approval.
-4. The phrase for another plan id never enables Approve; Reject with the text "approve {id}" logs `rejected` and no approval.
-5. Rejected twice, "Show the greedy plan" stays on the same moment.
-6. No legal moves: header and body both say 0 legal moves.
-7. Mistral preview and Provider error have no Approve; Provider error has no trace link.
-8. Evaluation verdict box inside the first viewport at 1280x800.
-9. The same at 1440x900.
-10. Live with the real clock past 06:15 shows the expired state.
+2. Replay text matches results (22 of 30, 61).
+3. Evaluation text matches results (hits, ratio, CIs, +47.1, -20.9).
+4. The reveal button opens Plan for the same moment, with no proposal yet.
+5. Clicking every review control twice writes no proposal, decision or log row.
+6. Approving the retried plan (phrase typed with spaces at the ends): header, receipt, what-if and log share one id, 27 bikes, one approval.
+7. An uppercase phrase never enables Approve; Reject with the text "approve {id}" logs `rejected` and no approval.
+8. Ask again makes a new id; a typed reason does not carry to another proposal or moment.
+9. Friday fallback: greedy is its own proposal, says gpt-4.1 was rejected twice (not "No model key"), stays on Friday, and shows "25 min late".
+10. No legal moves says 0 once; Timeout, HTTP error and Tracing error have no Approve and no trace link; the Mistral preview has no Approve.
+11. An untraced run says "Not traced" and has no trace link.
+12. Approved receipt: 450 to 15, the network line and the timing assumption end above y=800 at 1280x800.
+13. Evaluation opened from a receipt: the moment summary (Friday) and the verdict end above y=800.
+14. The same at 1440x900.
+15. Live: the real clock shows the expired state, and Try again stays on the real clock.
+
+**Mutation proof.** `bash design/check_mutation.sh` copies the page to a temp folder, changes
+`data.js` (446 hits to 111; +47.1 to 0) and requires `check_screens.sh` to fail on each copy.
+Run on 2026-12-05: 2 of 2 mutants caught.
 
 Correction to round 1: the replay screen's "62 ran out" came from a separate Timestral run;
 the frozen run says 61, and the wireframe now shows 61.
