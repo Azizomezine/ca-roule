@@ -30,6 +30,8 @@ On 1 to 3 December 2026, about 600 of Paris’s 1,500 Vélib’ stations hit zer
 | **Evaluation** | Compare forecasts with simple baselines and compare simulated outcomes for greedy, model-planned and no-action runs. |
 | **Live now / Action log** | Check current station conditions or look up a proposal, decision or dry run. |
 
+**Reading the map.** The maps use a dark "radar" style. Red dots are stations likely to run out of bikes (*vide*), cyan dots with rings are stations likely to run out of free docks (*plein*), and grey dots are calm. The stations flagged for the dispatcher get red radar rings, a gold core and a rank label (#1 to #5); a core that turns white means the station really hit zero. In a plan, each truck move is an arc from a green donor to a red receiver; truck 1's stops are solid gold dots, truck 2's are gold rings. An A–J × 1–8 atlas grid (squares of about 2.8 × 3.1 km) covers the whole Vélib' network so a dispatcher can say "go to D4". The map opens on central Paris and the camera stays within the network.
+
 ## Run it locally
 
 Install uv and use Python 3.11 or newer. Run these commands from the repository root.
