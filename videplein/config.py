@@ -55,6 +55,15 @@ MODEL_REVISION = os.environ.get("TIMESTRAL_REVISION", "5a147287addda85f6acd8da3f
 LLM_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-large-4")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1")  # test stand-in only, see agent.openai_llm
 
+# Large 4 thinks before it answers; the API default is "high" (docs.mistral.ai, Reasoning page,
+# read 5 Dec 2026). The orchestrator and critic do short checks, the drafter picks the moves.
+REASONING_EFFORT = {role: os.environ.get(f"MISTRAL_EFFORT_{role.upper()}", default)
+                    for role, default in (("orchestrator", "low"), ("drafter", "medium"), ("critic", "low"))}
+
+# USD per million tokens (input, output). Mistral Large 4 from docs.mistral.ai/models/mistral-large-4-0,
+# read 5 Dec 2026. LLM_PRICE_IN_PER_M / LLM_PRICE_OUT_PER_M override for any model.
+LLM_PRICES_PER_M = {"mistral-large-4": (0.70, 2.10), "mistral-large-4-0": (0.70, 2.10)}
+
 # Agent guardrail retry (Nerve idea: the validator's reason goes back to the model once).
 LLM_MAX_ATTEMPTS = 2  # first answer + one retry; also the eval budget per origin
 

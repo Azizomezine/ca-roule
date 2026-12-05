@@ -58,6 +58,13 @@ class CountingLLM:
         self.calls += 1
         return self.llm(messages)
 
+    def wrap(self, fn: agent.LLM) -> agent.LLM:
+        """Count another role's calls on the same budget."""
+        def call(messages):
+            self.calls += 1
+            return fn(messages)
+        return call
+
 
 def risk_frames(path=C.RESULTS / "replay.parquet") -> dict[pd.Timestamp, pd.DataFrame]:
     """The saved risk table per origin, without the outcome columns the planner must not see."""
@@ -72,7 +79,7 @@ def _short(moves: list[dict]) -> list[dict]:
 
 
 def plan_arm(arm: str, snap: agent.Snapshot, llm: CountingLLM | None, llm_name: str | None,
-             tracer: Tracer, allow_untraced: bool, log_store: Store) -> dict:
+             tracer: Tracer, allow_untraced: bool, log_store: Store, roles: dict | None = None) -> dict:
     """Moves for one arm at one origin, plus the agent's status for the LLM arm."""
     cands = snap.candidates
     if arm == "none":
@@ -86,13 +93,17 @@ def plan_arm(arm: str, snap: agent.Snapshot, llm: CountingLLM | None, llm_name: 
         return {"moves": [], "status": "no_candidates", "attempts": 0, "llm_calls": 0}
     before = llm.calls
     try:
+        role_fns = {f"{r}_llm": llm.wrap(fn) for r, fn in (roles or {}).items()}
         res = agent.propose(log_store, tracer, snap.origin, snap=snap, llm=llm, llm_name=llm_name,
-                            allow_untraced=allow_untraced, context={"eval": "three-arm", "arm": "llm"})
+                            allow_untraced=allow_untraced, context={"eval": "three-arm", "arm": "llm"},
+                            **role_fns)
     except Exception as err:  # an API failure is a reported case outcome, not a crash of the whole eval
         return {"moves": [], "status": "error", "reason": f"{type(err).__name__}: {err}"[:300],
                 "attempts": llm.calls - before, "llm_calls": llm.calls - before}
     out = {"status": res["status"], "attempts": res["attempts"], "llm_calls": llm.calls - before,
-           "trace_id": res.get("trace_id"), "trace_url": res.get("trace_url"), "action_id": res["id"]}
+           "trace_id": res.get("trace_id"), "trace_url": res.get("trace_url"), "action_id": res["id"],
+           "tokens_in": (res.get("tokens") or {}).get("input"), "tokens_out": (res.get("tokens") or {}).get("output"),
+           "cost_usd": res.get("cost_usd")}
     if res["status"] == "proposed":
         return out | {"moves": res["moves"], "rationale": res.get("rationale"), "confidence": res.get("confidence"),
                       "trucks": res.get("trucks", []), "rejected_reasons": res.get("rejected_reasons", [])}
@@ -101,7 +112,7 @@ def plan_arm(arm: str, snap: agent.Snapshot, llm: CountingLLM | None, llm_name: 
 
 def run_cases(grid: Grid, stations: pd.DataFrame, frames: dict[pd.Timestamp, pd.DataFrame],
               llm: agent.LLM | None, llm_name: str | None, tracer: Tracer, allow_untraced: bool = False,
-              arms: tuple[str, ...] = ARMS, log=print) -> pd.DataFrame:
+              arms: tuple[str, ...] = ARMS, log=print, roles: dict | None = None) -> pd.DataFrame:
     """One row per origin and arm. `llm` may be None when the llm arm is not requested."""
     counted = CountingLLM(llm) if llm is not None else None
     log_store = Store(None)  # eval runs never touch the dispatcher's action log
@@ -111,12 +122,13 @@ def run_cases(grid: Grid, stations: pd.DataFrame, frames: dict[pd.Timestamp, pd.
             snap = agent.Snapshot.from_risk(origin, frame)
             cap = risk.capacity(grid.until(origin), stations)
             for arm in arms:
-                p = plan_arm(arm, snap, counted, llm_name, tracer, allow_untraced, log_store)
+                p = plan_arm(arm, snap, counted, llm_name, tracer, allow_untraced, log_store, roles)
                 sim = simulate.replay(grid, origin, p["moves"], cap)
                 rows.append({
                     "origin": origin, "arm": arm, "status": p["status"],
                     "counts_as_none": arm == "llm" and p["status"] != "proposed",
                     "attempts": p["attempts"], "llm_calls": p["llm_calls"],
+                    "tokens_in": p.get("tokens_in"), "tokens_out": p.get("tokens_out"), "cost_usd": p.get("cost_usd"),
                     "candidates": len(snap.candidates),
                     "moves": len(p["moves"]), "bikes": int(sum(m["bikes"] for m in p["moves"])),
                     "zero_bike_min": sim["empty_min_all_with"], "no_dock_min": sim["full_min_all_with"],
@@ -354,7 +366,10 @@ def run(arms: tuple[str, ...] = ARMS, allow_untraced: bool = False, langfuse: bo
     llm, llm_name = agent.default_llm() if "llm" in arms else (None, None)
     started = datetime.now(timezone.utc)
     log(f"{len(frames)} origins, arms {arms}, llm {llm_name}, traced {tracer.enabled}")
-    df = run_cases(grid, stations, frames, llm, llm_name, tracer, allow_untraced, arms, log)
+    # Same four roles as the dashboard: the orchestrator and critic use the same model as the drafter.
+    roles = ({"orchestrator": agent.default_llm("orchestrator")[0], "critic": agent.default_llm("critic")[0]}
+             if llm is not None and llm is not agent.stub_llm else None)
+    df = run_cases(grid, stations, frames, llm, llm_name, tracer, allow_untraced, arms, log, roles)
     summary = summarize(df) | {"llm_model": llm_name, "forecast_model": C.MODEL_ID,
                                "stations_on_grid": int(len(grid.station_ids)),
                                "started_utc": started.isoformat(timespec="seconds")}

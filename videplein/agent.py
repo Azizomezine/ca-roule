@@ -12,6 +12,7 @@ returned to the caller as text), rebuilt here; no code copied.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import uuid
@@ -121,11 +122,13 @@ def critic_view(proposal: dict) -> dict:
             "rationale": proposal["rationale"], "confidence": proposal["confidence"]}
 
 
-def cost_usd(usage: dict) -> float | None:
-    """Cost of one call from per-million-token prices in the environment, None when unset."""
+def cost_usd(usage: dict, model: str | None) -> float | None:
+    """Cost of one call: environment prices if set, else the published price table, else None."""
     pin, pout = os.environ.get("LLM_PRICE_IN_PER_M"), os.environ.get("LLM_PRICE_OUT_PER_M")
     if not (pin and pout):
-        return None
+        if model not in C.LLM_PRICES_PER_M:
+            return None
+        pin, pout = C.LLM_PRICES_PER_M[model]
     return usage.get("input", 0) * float(pin) / 1e6 + usage.get("output", 0) * float(pout) / 1e6
 
 
@@ -134,12 +137,13 @@ def prompt_view(cands: list[dict]) -> list[dict]:
     return [{k: v for k, v in c.items() if k not in planner.COORD_KEYS} for c in cands]
 
 
-def mistral_llm(messages: list[dict]) -> tuple[str, dict]:
+def mistral_llm(messages: list[dict], effort: str | None = None) -> tuple[str, dict]:
     from mistralai.client import Mistral
 
     client = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    extra = {"reasoning_effort": effort} if effort else {}
     r = client.chat.complete(model=C.LLM_MODEL, messages=messages, temperature=0, top_p=1,
-                             response_format={"type": "json_object"})
+                             response_format={"type": "json_object"}, **extra)
     usage = {"input": r.usage.prompt_tokens, "output": r.usage.completion_tokens}
     content = r.choices[0].message.content
     if not isinstance(content, str):
@@ -170,10 +174,11 @@ def stub_llm(messages: list[dict]) -> tuple[str, dict]:
                        "risk first, nearest donor.", "confidence": "medium"}), {"input": 0, "output": 0}
 
 
-def default_llm() -> tuple[LLM, str]:
-    """Mistral if its key is set; OpenAI as a labelled stand-in; else the offline greedy stub."""
+def default_llm(role: str = "drafter") -> tuple[LLM, str]:
+    """Mistral if its key is set; OpenAI as a labelled stand-in; else the offline greedy stub.
+    For Mistral, `role` picks the reasoning effort (config.REASONING_EFFORT)."""
     if os.environ.get("MISTRAL_API_KEY"):
-        return mistral_llm, C.LLM_MODEL
+        return functools.partial(mistral_llm, effort=C.REASONING_EFFORT.get(role)), C.LLM_MODEL
     if os.environ.get("OPENAI_API_KEY"):
         return openai_llm, f"openai:{C.OPENAI_MODEL}"
     return stub_llm, "stub-greedy"
@@ -259,9 +264,10 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
     `default_llm()`. `context` is added to the trace input."""
     require(tracer, allow_untraced)
     if llm is None:
-        llm, llm_name = default_llm()
-        orchestrator_llm = orchestrator_llm or (llm if llm is not stub_llm else stub_orchestrator)
-        critic_llm = critic_llm or (llm if llm is not stub_llm else stub_critic)
+        llm, llm_name = default_llm("drafter")
+        if llm is not stub_llm:
+            orchestrator_llm = orchestrator_llm or default_llm("orchestrator")[0]
+            critic_llm = critic_llm or default_llm("critic")[0]
     orchestrator_llm, critic_llm = orchestrator_llm or stub_orchestrator, critic_llm or stub_critic
     action_id = uuid.uuid4().hex[:8]
     tokens = {"input": 0, "output": 0}
@@ -278,7 +284,7 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
                 e.stage, e.trace_id = role, tracer.trace_id()
                 raise
             usage = {"input": int(usage.get("input", 0)), "output": int(usage.get("output", 0))}
-            c = cost_usd(usage)
+            c = cost_usd(usage, llm_name)
             costs.append(c)
             tokens["input"] += usage["input"]
             tokens["output"] += usage["output"]
