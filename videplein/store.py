@@ -457,6 +457,8 @@ class Store:
             ORDER BY station_id, step
             """
         )
+        if d.empty:
+            return pd.DataFrame(columns=list(BAND_COLUMNS))
         d["target_ts"] = _local(d.target_ts)
         for c in ("q10", "q50", "q90", "actual"):
             d[c] = d[c].astype(float)

@@ -132,7 +132,14 @@ def replay_sql(origin: pd.Timestamp) -> list[dict]:
 
 @st.cache_data
 def band(origin: pd.Timestamp, ids: tuple) -> pd.DataFrame:
-    return store().band(origin, list(ids), run_id=FROZEN)
+    rows = store().band(origin, list(ids), run_id=FROZEN)
+    archive = C.RESULTS / "forecast_steps.parquet"
+    if rows.empty and ids and archive.is_file() and backtest().get("run_id") == FROZEN:
+        rows = pd.read_parquet(
+            archive, columns=[*rows.columns, "step"],
+            filters=[("origin", "==", origin), ("station_id", "in", list(ids))],
+        ).sort_values(["station_id", "step"]).drop(columns="step")
+    return rows
 
 
 def per_origin(origin: pd.Timestamp) -> dict:
