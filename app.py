@@ -33,7 +33,10 @@ VIDE, PLEIN, ACTION, INK = "#d6393a", "#1f6fd1", "#1b3a6b", "#15171c"
 # cut into 10 columns (A to J) and 8 rows (1 to 8): squares of about 2.8 x 3.1 km.
 LO0, LO1, LA0, LA1 = 2.158, 2.545, 48.737, 48.964
 COLS, NROWS = "ABCDEFGHIJ", 8
-PAGE_ALPHA = 130  # the atlas page lets the basemap streets show through, the data stays darkest
+# Map palette "radar": dark streets, red radar rings for Vide, cyan for Plein, green for donors and trucks.
+R_RED, R_CYAN, R_GREEN, R_GOLD = [255, 70, 70], [60, 220, 255], [80, 255, 170], [255, 230, 120]
+R_LINE, R_DOT = [70, 170, 220], [90, 110, 130]
+KEY_VIDE, KEY_PLEIN, KEY_GREEN = "#e53935", "#0fa3c7", "#1fae6e"  # legend glyphs, readable on the light page
 MIN_ZOOM, MAX_ZOOM = 9.3, 16  # deck.gl zoom (512 px tiles): 9.5 fits the whole atlas frame in a 600 x 400 map
 PARIS_LAT, PARIS_LON, PARIS_ZOOM = 48.8566, 2.3433, 10.4  # opening view: Paris intra-muros
 # The camera cannot leave the atlas frame and its margin band (deck.gl MapState maxBounds).
@@ -184,15 +187,13 @@ def base_layers() -> list[pdk.Layer]:
     page = [[LO0, LA0], [LO1, LA0], [LO1, LA1], [LO0, LA1]]
     band = [[LO0 - .02, LA0 - .012], [LO1 + .02, LA0 - .012], [LO1 + .02, LA1 + .012], [LO0 - .02, LA1 + .012]]
     return [
-        # Margin band: an opaque ring around the page (the page is its hole), so it never tints the page.
+        # Dark margin band so the grid letters read; the page itself is clear over the dark streets.
         pdk.Layer("PolygonLayer", [{"poly": [band, page]}], get_polygon="poly",
-                  get_fill_color=[240, 242, 245], stroked=False),
-        pdk.Layer("PolygonLayer", [{"poly": page}], get_polygon="poly",
-                  get_fill_color=[255, 255, 255, PAGE_ALPHA], stroked=False),
-        pdk.Layer("PathLayer", pd.DataFrame({"path": lines}), get_path="path", get_color=[220, 224, 230],
+                  get_fill_color=[10, 14, 20, 235], stroked=False),
+        pdk.Layer("PathLayer", pd.DataFrame({"path": lines}), get_path="path", get_color=R_LINE + [28],
                   width_min_pixels=1),
-        pdk.Layer("PathLayer", arr, get_path="path", get_color=[164, 143, 201], width_min_pixels=1),
-        pdk.Layer("TextLayer", labels, get_position="pos", get_text="t", get_size=12, get_color=[95, 102, 115]),
+        pdk.Layer("PathLayer", arr, get_path="path", get_color=R_LINE + [80], width_min_pixels=1),
+        pdk.Layer("TextLayer", labels, get_position="pos", get_text="t", get_size=12, get_color=[130, 170, 200]),
     ]
 
 
@@ -207,19 +208,23 @@ def marks(df: pd.DataFrame, calm: bool) -> list[pdk.Layer]:
     vp = d[d.kind == "vide_pale"]
     p = d[d.kind == "plein"]
     pp = d[d.kind == "plein_pale"]
-    out.append(pdk.Layer("ScatterplotLayer", vp, get_position="[lon, lat]", get_fill_color=[214, 57, 58, 115],
-                         get_radius=60, radius_min_pixels=2.5, pickable=True))
-    out.append(pdk.Layer("ScatterplotLayer", v, get_position="[lon, lat]", get_fill_color=[214, 57, 58, 255],
-                         get_radius=90, radius_min_pixels=4, pickable=True))
+    out.append(pdk.Layer("ScatterplotLayer", v, get_position="[lon, lat]", get_fill_color=[255, 40, 40, 70],
+                         get_radius=1, radius_min_pixels=11))
+    out.append(pdk.Layer("ScatterplotLayer", vp, get_position="[lon, lat]", get_fill_color=R_RED + [130],
+                         get_radius=1, radius_min_pixels=2.5, pickable=True))
+    out.append(pdk.Layer("ScatterplotLayer", v, get_position="[lon, lat]", get_fill_color=[255, 110, 110, 255],
+                         get_radius=1, radius_min_pixels=3.5, pickable=True))
+    for r, a in ((9, 200), (18, 90)):  # radar rings around Plein
+        out.append(pdk.Layer("ScatterplotLayer", p, get_position="[lon, lat]", filled=False, stroked=True,
+                             get_line_color=R_CYAN + [a], line_width_min_pixels=1, get_radius=1, radius_min_pixels=r))
     out.append(pdk.Layer("ScatterplotLayer", pp, get_position="[lon, lat]", filled=False, stroked=True,
-                         get_line_color=[31, 111, 209, 115], line_width_min_pixels=1.5, get_radius=60,
-                         radius_min_pixels=2.5, pickable=True))
-    out.append(pdk.Layer("ScatterplotLayer", p, get_position="[lon, lat]", filled=False, stroked=True,
-                         get_line_color=[31, 111, 209, 255], line_width_min_pixels=2, get_radius=90,
-                         radius_min_pixels=4, pickable=True))
+                         get_line_color=R_CYAN + [140], line_width_min_pixels=1.2,
+                         get_radius=1, radius_min_pixels=4, pickable=True))
+    out.append(pdk.Layer("ScatterplotLayer", p, get_position="[lon, lat]", get_fill_color=R_CYAN + [255],
+                         get_radius=1, radius_min_pixels=3, pickable=True))
     if calm:
         out.append(pdk.Layer("ScatterplotLayer", d[d.kind == "calm"], get_position="[lon, lat]",
-                             get_fill_color=[150, 150, 150, 160], get_radius=25, radius_min_pixels=1, pickable=True))
+                             get_fill_color=R_DOT + [120], get_radius=1, radius_min_pixels=1.3, pickable=True))
     return out
 
 
@@ -227,7 +232,7 @@ def diamond(lat: float, lon: float) -> pdk.Layer:
     dl, dn = .0045, .003
     poly = [[lon, lat + dn], [lon + dl, lat], [lon, lat - dn], [lon - dl, lat]]
     return pdk.Layer("PolygonLayer", [{"poly": poly}], get_polygon="poly", filled=False, stroked=True,
-                     get_line_color=[27, 58, 107], line_width_min_pixels=2.5)
+                     get_line_color=R_GOLD, line_width_min_pixels=2.5)
 
 
 def deck(layers: list, view: pdk.ViewState | None = None, height: int = 400) -> None:
@@ -235,16 +240,17 @@ def deck(layers: list, view: pdk.ViewState | None = None, height: int = 400) -> 
     # Zoom out no further than the whole Velib' network, and never pan out of the Paris region.
     view.min_zoom, view.max_zoom, view.max_bounds = MIN_ZOOM, MAX_ZOOM, MAX_BOUNDS
     st.pydeck_chart(pdk.Deck(layers=base_layers() + layers, initial_view_state=view,
-                             map_style=pdk.map_styles.CARTO_LIGHT_NO_LABELS,
+                             map_style=pdk.map_styles.CARTO_DARK_NO_LABELS,
                              tooltip={"text": "{name}"}), height=height)
 
 
 def map_key(items: list[tuple[str, str]], calm_key: str | None = None) -> bool:
-    glyph = {"vide": f"<span style='color:{VIDE}'>●</span>", "plein": f"<span style='color:{PLEIN}'>○</span>",
-             "pale": "<span style='color:#eca3a3'>●</span>", "alert": f"<span style='color:{VIDE};"
-             "text-shadow:0 0 0 #000'>◉</span>", "hit": "<span>◉</span>", "dot": "<span>•</span>",
-             "sel": f"<span style='color:{ACTION}'>◇</span>", "sqr": "<span>■</span>",
-             "truck": f"<span style='color:{ACTION}'>━</span>"}
+    v, p, g = KEY_VIDE, KEY_PLEIN, KEY_GREEN
+    glyph = {"vide": f"<span style='color:{v}'>●</span>", "plein": f"<span style='color:{p}'>◎</span>",
+             "pale": "<span style='color:#f19a9a'>●</span>", "alert": f"<span style='color:{v}'>◎</span>",
+             "hit": "<span style='color:#9aa3b2'>◉</span>", "dot": "<span style='color:#9aa3b2'>•</span>",
+             "sel": "<span style='color:#c9a400'>◇</span>", "sqr": "<span style='color:#9aa3b2'>■</span>",
+             "truck": f"<span style='color:{g}'>━</span>"}
     row = " &nbsp; ".join(f"{glyph[g]} {t}" for g, t in items)
     if calm_key is None:
         st.markdown(f"<div class='muted'>{row}</div>", unsafe_allow_html=True)
@@ -420,15 +426,28 @@ def replay_view():
             others = rt[~rt.station_id.isin(flagged.station_id)]
             layers = marks(others, calm)
             hit_now = flagged.went_empty_60 & (((flagged.first_zero > 0) & (flagged.first_zero <= step)) | (step >= 4))
+            # The 30 flags as radar contacts: a red glow, three fading rings, a gold core, #1 to #5 ranked.
             layers.append(pdk.Layer("ScatterplotLayer", flagged, get_position="[lon, lat]",
-                                    get_fill_color=[214, 57, 58, 255], stroked=True, get_line_color=[21, 23, 28],
-                                    line_width_min_pixels=1.5, get_radius=110, radius_min_pixels=5, pickable=True))
+                                    get_fill_color=[255, 40, 40, 80], get_radius=1, radius_min_pixels=11))
+            for r, a in ((8, 255), (15, 120), (23, 50)):
+                layers.append(pdk.Layer("ScatterplotLayer", flagged, get_position="[lon, lat]", filled=False,
+                                        stroked=True, get_line_color=R_RED + [a], line_width_min_pixels=1.5,
+                                        get_radius=1, radius_min_pixels=r))
+            layers.append(pdk.Layer("ScatterplotLayer", flagged, get_position="[lon, lat]",
+                                    get_fill_color=R_GOLD + [255], get_radius=1, radius_min_pixels=3.5,
+                                    pickable=True))
+            # Hit zero: the core turns white and grows.
             layers.append(pdk.Layer("ScatterplotLayer", flagged[hit_now], get_position="[lon, lat]",
-                                    get_fill_color=[21, 23, 28], get_radius=40, radius_min_pixels=2))
+                                    get_fill_color=[255, 255, 255], get_radius=1, radius_min_pixels=6))
+            rank = flagged.head(5).assign(lbl=[f"#{k}" for k in range(1, min(5, len(flagged)) + 1)])
+            layers.append(pdk.Layer("TextLayer", rank, get_position="[lon, lat]", get_text="lbl",
+                                    get_color=R_GOLD + [255], get_size=13, get_pixel_offset=[0, -24],
+                                    font_weight=700, background=True, get_background_color=[10, 14, 20, 225],
+                                    background_padding=[4, 2]))
             if step >= 4:
                 missed = rt[rt.eligible & rt.went_empty_60 & ~rt.station_id.isin(flagged.station_id)]
                 layers.append(pdk.Layer("ScatterplotLayer", missed, get_position="[lon, lat]",
-                                        get_fill_color=[21, 23, 28], get_radius=30, radius_min_pixels=1.5,
+                                        get_fill_color=[255, 255, 255, 190], get_radius=1, radius_min_pixels=2,
                                         pickable=True))
             layers.append(diamond(float(srow.lat), float(srow.lon)))
             deck(layers, height=400)
@@ -777,7 +796,7 @@ def plan_view():
                     st.button("Ask again (new proposal id)", on_click=ask_cb, args=(origin,), key=f"new:{res['id']}")
     with left:
         with st.container(border=True):
-            map_key([("truck", "Truck move, donor (small ring) to station"), ("vide", f"Vide forecast at {hm(origin)}")])
+            map_key([("truck", "Truck move, green donor to red station"), ("vide", f"Vide forecast at {hm(origin)}")])
             layers = marks(risk_df, False)
             view = None
             if ok and res["status"] == "proposed":
@@ -789,18 +808,20 @@ def plan_view():
                             order[s["move_id"]] = (t["truck"], len([x for x in order.values() if x[0] == t["truck"]]) + 1)
                 mv["truck"] = [order.get(m, (1, 0))[0] for m in mv.move_id]
                 mv["seq"] = [str(order.get(m, (1, 0))[1]) for m in mv.move_id]
-                layers.append(pdk.Layer("LineLayer", mv, get_source_position="[from_lon, from_lat]",
-                                        get_target_position="[to_lon, to_lat]", get_color=[27, 58, 107],
-                                        get_width=3))
-                layers.append(pdk.Layer("ScatterplotLayer", mv, get_position="[from_lon, from_lat]", filled=False,
-                                        stroked=True, get_line_color=[27, 58, 107], line_width_min_pixels=1.5,
-                                        get_radius=40, radius_min_pixels=3))
+                layers.append(pdk.Layer("ArcLayer", mv, get_source_position="[from_lon, from_lat]",
+                                        get_target_position="[to_lon, to_lat]", get_source_color=R_GREEN + [230],
+                                        get_target_color=R_RED + [255], get_width=3, width_min_pixels=3,
+                                        get_height=0.15))
+                layers.append(pdk.Layer("ScatterplotLayer", mv, get_position="[from_lon, from_lat]",
+                                        get_fill_color=R_GREEN + [255], stroked=True,
+                                        get_line_color=R_GREEN + [110], line_width_min_pixels=3,
+                                        get_radius=1, radius_min_pixels=4))
                 layers.append(pdk.Layer("ScatterplotLayer", mv[mv.truck == 1], get_position="[to_lon, to_lat]",
-                                        get_fill_color=[27, 58, 107], get_radius=150, radius_min_pixels=9))
+                                        get_fill_color=R_GOLD, get_radius=1, radius_min_pixels=9))
                 layers.append(pdk.Layer("ScatterplotLayer", mv[mv.truck != 1], get_position="[to_lon, to_lat]",
-                                        get_fill_color=[255, 255, 255], stroked=True, get_line_color=[27, 58, 107],
-                                        line_width_min_pixels=2, get_radius=150, radius_min_pixels=9))
-                mv["col"] = [[255, 255, 255] if t == 1 else [27, 58, 107] for t in mv.truck]
+                                        get_fill_color=[10, 14, 20], stroked=True, get_line_color=R_GOLD,
+                                        line_width_min_pixels=2, get_radius=1, radius_min_pixels=9))
+                mv["col"] = [[10, 14, 20] if t == 1 else R_GOLD for t in mv.truck]
                 layers.append(pdk.Layer("TextLayer", mv, get_position="[to_lon, to_lat]", get_text="seq",
                                         get_size=12, get_color="col"))
                 lat = pd.concat([mv.from_lat, mv.to_lat]).astype(float)
@@ -1135,8 +1156,8 @@ def live_body(rt, meta, now, label):
     with m:
         layers = marks(rt[(rt.bikes_now > 0) & (rt.docks_now > 0)], False)
         layers.append(pdk.Layer("ScatterplotLayer", rt[(rt.bikes_now == 0) | (rt.docks_now == 0)],
-                                get_position="[lon, lat]", get_fill_color=[21, 23, 28], get_radius=30,
-                                radius_min_pixels=1.5))
+                                get_position="[lon, lat]", get_fill_color=[200, 210, 220, 170], get_radius=1,
+                                radius_min_pixels=2))
         map_key([("vide", "Vide 50%+"), ("plein", "Plein 50%+"), ("sqr", "Empty or no dock at snapshot (not a forecast)")])
         deck(layers, height=380)
     with t:
