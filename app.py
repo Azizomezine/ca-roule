@@ -915,19 +915,19 @@ def eval_view():
                f"{ratio['ci95'][0]:.3f} to {ratio['ci95'][1]:.3f} vs \"bikes stay the same\". Only Vide is scored; "
                "Plein is not in the backtest.</div>", unsafe_allow_html=True)
     b.markdown(f"<div class='verdict'><span class='pill'>Agent: mixed, worse on empty stations</span><br>Against "
-               f"greedy, gpt-4.1 (stand-in) was worse on no-bike minutes, <b>{zb['mean_per_origin']:+.1f}</b> "
+               f"greedy, Mistral Large 4 was worse on no-bike minutes, <b>{zb['mean_per_origin']:+.1f}</b> "
                f"station-minutes per moment (95% CI {zb['ci95'][0]} to {zb['ci95'][1]}), and better on no-free-dock "
                f"minutes, <b>{nd['mean_per_origin']:+.1f}</b> (95% CI {nd['ci95'][0]} to {nd['ci95'][1]}). "
                f"{llm['counted_as_none']} of 28 plans stayed invalid after one retry and counted as no moves.</div>",
                unsafe_allow_html=True)
     rows = df[df.origin == pick].set_index("arm")
     h = per_origin(pick)["hits"]
-    inv = " (gpt-4.1 invalid after retry, counted as no moves)" if rows.loc["llm", "status"] == "invalid" else ""
+    inv = " (Large 4 invalid after retry, counted as no moves)" if rows.loc["llm", "status"] == "invalid" else ""
     src = " · opened from the plan receipt" if ss.get("eval_from") == "plan" else ""
     c.markdown(f"<div class='verdict'><b>{moment(pick)}</b><span class='muted'>{src}</span><br>Alerts hit: "
                f"Timestral {h['timestral']}, fewest bikes {h['persistence']}, random {h['random']} of 30.<br>"
                f"Network no-bike minutes: no action {rows.loc['none', 'zero_bike_min']:,} / greedy "
-               f"{rows.loc['greedy', 'zero_bike_min']:,} / gpt-4.1 {rows.loc['llm', 'zero_bike_min']:,}{inv}.</div>",
+               f"{rows.loc['greedy', 'zero_bike_min']:,} / Large 4 agents {rows.loc['llm', 'zero_bike_min']:,}{inv}.</div>",
                unsafe_allow_html=True)
 
     st.write("")
@@ -977,8 +977,8 @@ def eval_view():
     g3.plotly_chart(fig, width="stretch")
     g3.caption(f"ECE {cal['raw']['ece']:.4f} to {cal['isotonic']['ece']:.4f}; q10 to q90 coverage "
                f"{bt['coverage_q10_q90']:.0%}.")
-    pairs = [("greedy_minus_none", "greedy minus none"), ("llm_minus_none", "gpt-4.1 minus none"),
-             ("llm_minus_greedy", "gpt-4.1 minus greedy")]
+    pairs = [("greedy_minus_none", "greedy minus none"), ("llm_minus_none", "Large 4 minus none"),
+             ("llm_minus_greedy", "Large 4 minus greedy")]
     from plotly.subplots import make_subplots
     fig = make_subplots(rows=1, cols=2, subplot_titles=("No-bike minutes", "No-free-dock minutes"),
                         shared_yaxes=True)
@@ -997,12 +997,12 @@ def eval_view():
     g4.plotly_chart(fig, width="stretch")
     pa = ae["per_arm"]
     g4.caption(f"Network station-minutes with no bikes: none {pa['none']['zero_bike_min']:,} / greedy "
-               f"{pa['greedy']['zero_bike_min']:,} / gpt-4.1 {pa['llm']['zero_bike_min']:,}. gpt-4.1 is a stand-in "
-               f"for Mistral; {llm['counted_as_none']} invalid plans counted as no moves; the retry fixed "
+               f"{pa['greedy']['zero_bike_min']:,} / Large 4 agents {pa['llm']['zero_bike_min']:,}. "
+               f"{llm['counted_as_none']} invalid plans counted as no moves; the retry fixed "
                f"{llm['fixed_by_retry']} of {llm['retries']}. {ae['replay_caveat']}")
 
-    st.markdown("#### Per-moment inspector (recorded gpt-4.1 cases, read-only)")
-    lab = {o: moment(o) + (" · gpt-4.1 invalid" if df[(df.origin == o) & (df.arm == "llm")].status.iloc[0] == "invalid"
+    st.markdown("#### Per-moment inspector (recorded Large 4 cases, read-only)")
+    lab = {o: moment(o) + (" · Large 4 invalid" if df[(df.origin == o) & (df.arm == "llm")].status.iloc[0] == "invalid"
                            else "") for o in os_}
     chosen = st.selectbox("Moment", os_, index=os_.index(pick), format_func=lambda o: lab[o], key="eval_sel")
     if chosen != pick:
@@ -1013,7 +1013,7 @@ def eval_view():
     if r.status == "invalid" and isinstance(r.reason, str) and r.reason not in reasons:
         reasons = reasons + [r.reason]
     for i, x in enumerate(reasons, 1):
-        st.markdown(f"<div class='att'>✗ <b>Attempt {i}</b>: gpt-4.1 answered; validator rejected: {x}.</div>",
+        st.markdown(f"<div class='att'>✗ <b>Attempt {i}</b>: Large 4 answered; validator rejected: {x}.</div>",
                     unsafe_allow_html=True)
     if r.status == "proposed":
         st.markdown(f"<div class='att'>✓ <b>Attempt {r.attempts}</b>: {r.moves} moves, {r.bikes} bikes, confidence "
