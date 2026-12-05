@@ -30,6 +30,7 @@ FROZEN = "20261205T045046Z-663b8c"  # results/backtest.json run_id
 DEFAULT_MOMENT = pd.Timestamp("2026-11-30 07:00", tz=C.TZ)
 VIDE, PLEIN, ACTION, INK = "#d6393a", "#1f6fd1", "#1b3a6b", "#15171c"
 LO0, LO1, LA0, LA1 = 2.212, 2.488, 48.802, 48.913
+MIN_ZOOM, MAX_ZOOM = 10.2, 16  # 10.2 at 400 px still fits every Velib' station (about 2.15 to 2.57 E, 48.73 to 48.96 N)
 STEPS = {0: "Forecast", 2: "+30 min", 4: "+60 min, result", 8: "+2 h"}
 TABS = ["Replay last week", "Plan and approve", "Evaluation", "Live now", "Action log"]
 
@@ -219,6 +220,8 @@ def diamond(lat: float, lon: float) -> pdk.Layer:
 
 def deck(layers: list, view: pdk.ViewState | None = None, height: int = 400) -> None:
     view = view or pdk.ViewState(latitude=(LA0 + LA1) / 2, longitude=(LO0 + LO1) / 2, zoom=10.9)
+    # Zoom out no further than the whole Velib' network (Paris and the nearby communes).
+    view.min_zoom, view.max_zoom = MIN_ZOOM, MAX_ZOOM
     st.pydeck_chart(pdk.Deck(layers=base_layers() + layers, initial_view_state=view, map_style=None,
                              tooltip={"text": "{name}"}), height=height)
 
