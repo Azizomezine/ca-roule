@@ -8,6 +8,8 @@ split as Nerve's validated query plan (idea only, no code copied).
 
 from __future__ import annotations
 
+from itertools import permutations, product
+
 import numpy as np
 import pandas as pd
 
@@ -72,6 +74,9 @@ def candidates(risk: pd.DataFrame, per_receiver: int = 3, full_per_receiver: int
                 "to_bikes_now": int(r.bikes_now), "to_p_empty_60": round(float(r.p_empty_60), 2),
                 "to_minutes_to_empty": None if np.isnan(r.minutes_to_empty) else int(r.minutes_to_empty),
                 "distance_m": int(dist[j]), "max_bikes": max_bikes,
+                # Coordinates for truck routing (assign_trucks). Not shown to the model.
+                "from_lat": float(d.lat), "from_lon": float(d.lon),
+                "to_lat": float(r.lat), "to_lon": float(r.lon),
             })
     return out
 
@@ -94,3 +99,115 @@ def greedy(cands: list[dict], budget: int = C.TRUCKS * C.STOPS_PER_TRUCK) -> lis
         served.add(c["to_id"])
         plan.append({"move_id": c["move_id"], "bikes": bikes})
     return plan
+
+
+# --- truck routes (after validation; deterministic, never the model) ------------------
+#
+# Own code. The "leave by" idea is Grid Green's best window over a forecast curve
+# (datahacks-2026/grid-green, backend/app/services/forecaster.py:177-203), turned around:
+# instead of the best start inside a window, the latest start that still reaches every
+# receiver before its forecast empty time.
+
+COORD_KEYS = ("from_lat", "from_lon", "to_lat", "to_lon")
+
+
+def _road_m(lat1, lon1, lat2, lon2) -> float:
+    return float(haversine_m(lat1, lon1, lat2, lon2)) * C.ROAD_FACTOR
+
+
+def _drive_min(road_m: float) -> float:
+    return road_m / (C.TRUCK_SPEED_KMH * 1000 / 60)
+
+
+def _deadline(m: dict) -> int:
+    """Minutes until the receiver is forecast to run empty; the horizon end if not forecast."""
+    t = m.get("to_minutes_to_empty")
+    return int(t) if t is not None else C.HORIZON * 15
+
+
+def _route(moves: list[dict]) -> dict:
+    """One truck doing its moves in this order: pickup at the donor, drop at the receiver,
+    then on to the next donor. The clock starts when the truck reaches its first donor
+    (the depot is not modelled). Returns the timing and the lateness against deadlines."""
+    t, road, stops, slack = 0.0, 0.0, [], []
+    prev = None
+    for m in moves:
+        if prev is not None:
+            leg = _road_m(prev["to_lat"], prev["to_lon"], m["from_lat"], m["from_lon"])
+            road, t = road + leg, t + _drive_min(leg)
+        t += C.STOP_MINUTES
+        stops.append({"action": "pickup", "move_id": m["move_id"], "station_id": m["from_id"],
+                      "name": m["from_name"], "bikes": m["bikes"], "eta_min": round(t)})
+        leg = _road_m(m["from_lat"], m["from_lon"], m["to_lat"], m["to_lon"])
+        road, t = road + leg, t + _drive_min(leg) + C.STOP_MINUTES
+        stops.append({"action": "drop", "move_id": m["move_id"], "station_id": m["to_id"],
+                      "name": m["to_name"], "bikes": m["bikes"], "eta_min": round(t),
+                      "deadline_min": _deadline(m)})
+        slack.append(_deadline(m) - t)
+        prev = m
+    late = sum(max(0.0, -s) for s in slack)
+    return {"stops": stops, "road_m": road, "minutes": t, "slack": min(slack), "late": late}
+
+
+def assign_trucks(moves: list[dict], origin: pd.Timestamp, trucks: int = C.TRUCKS,
+                  stops_per_truck: int = C.STOPS_PER_TRUCK) -> list[dict]:
+    """Split validated moves over the trucks and order each truck's stops.
+
+    Exhaustive search (at most trucks ** moves assignments times the orderings of at most
+    `stops_per_truck` moves each, about 2,300 routes for 2 trucks x 3 stops). Objective,
+    in order: total minutes late against the receivers' forecast empty times (so the most
+    urgent receivers are served first), then total road distance. Ties keep the input order.
+
+    Each move needs from/to coordinates (planner.candidates adds them)."""
+    if not moves:
+        return []
+    if len(moves) > trucks * stops_per_truck:
+        raise ValueError(f"{len(moves)} moves exceed {trucks} trucks x {stops_per_truck} stops")
+    n = len(moves)
+    best_order: dict[tuple[int, ...], tuple[float, float, tuple[int, ...]]] = {}
+
+    def best_for(group: tuple[int, ...]) -> tuple[float, float, tuple[int, ...]]:
+        if group not in best_order:
+            cands = []
+            for perm in permutations(group):
+                r = _route([moves[i] for i in perm])
+                cands.append((round(r["late"], 6), round(r["road_m"], 3), perm))
+            best_order[group] = min(cands)
+        return best_order[group]
+
+    best = None
+    for assign in product(range(trucks), repeat=n):
+        groups = [tuple(i for i in range(n) if assign[i] == k) for k in range(trucks)]
+        if any(len(g) > stops_per_truck for g in groups):
+            continue
+        parts = [best_for(g) if g else (0.0, 0.0, ()) for g in groups]
+        key = (round(sum(p[0] for p in parts), 6), round(sum(p[1] for p in parts), 3))
+        if best is None or key < best[0]:
+            best = (key, [p[2] for p in parts])
+
+    out = []
+    for perm in best[1]:
+        if not perm:
+            continue
+        r = _route([moves[i] for i in perm])
+        leave = max(0.0, r["slack"])
+        for k, s in enumerate(r["stops"], 1):
+            s["seq"] = k
+        out.append({
+            "truck": len(out) + 1,
+            "stops": r["stops"],
+            "road_km": round(r["road_m"] / 1000, 2),
+            "drive_and_handling_min": round(r["minutes"]),
+            # Latest departure from the first donor that still beats every forecast empty time.
+            "leave_by_min": round(leave),
+            "leave_by": (origin + pd.Timedelta(minutes=round(leave))).isoformat(),
+            "late_min": round(max(0.0, -r["slack"])),  # > 0: even leaving now, a receiver empties first
+            "bikes": int(sum(moves[i]["bikes"] for i in perm)),
+        })
+    return out
+
+
+def truck_assumptions() -> dict:
+    return {"road_factor": C.ROAD_FACTOR, "speed_kmh": C.TRUCK_SPEED_KMH, "stop_minutes": C.STOP_MINUTES,
+            "clock": "starts at each truck's first donor; the depot is not modelled",
+            "deadline": "receiver's forecast minutes to empty, else the 2 h horizon"}

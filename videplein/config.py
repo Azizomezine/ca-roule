@@ -54,3 +54,17 @@ MODEL_ID = os.environ.get("TIMESTRAL_MODEL", "mistralai/Timestral-123M")
 MODEL_REVISION = os.environ.get("TIMESTRAL_REVISION", "5a147287addda85f6acd8da3fb8858fe9af7e8f7")
 LLM_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-large-4")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1")  # test stand-in only, see agent.openai_llm
+
+# Agent guardrail retry (Nerve idea: the validator's reason goes back to the model once).
+LLM_MAX_ATTEMPTS = 2  # first answer + one retry; also the eval budget per origin
+
+# Truck routing after validation. Assumptions, not measurements: the route, its road
+# distance and the "leave by" time are estimates for the dispatcher to sanity-check.
+ROAD_FACTOR = 1.3  # road distance / straight-line (haversine) distance in central Paris
+TRUCK_SPEED_KMH = 15.0  # average van speed in Paris traffic, handling excluded
+STOP_MINUTES = 5  # load or unload at one station
+
+# Three-arm paired evaluation (videplein/evaluate.py)
+EVAL_BOOTSTRAP = 10_000
+EVAL_SEED = 20261205
+EVAL_DATASET = "videplein-heldout-origins"  # Langfuse dataset, one item per held-out origin

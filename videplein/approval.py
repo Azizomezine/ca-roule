@@ -11,6 +11,9 @@ with write access to the database can append events.
 
 from __future__ import annotations
 
+import pandas as pd
+
+from . import config as C
 from .store import Store
 
 
@@ -40,8 +43,24 @@ def execute(store: Store, action_id: str) -> str:
         status = None if ev.empty else ev.event.iloc[-1]
         raise ApprovalError(f"action {action_id} is {status or 'unknown'}: refused, human approval is required")
     p = store.proposal(action_id)
-    lines = [f"  truck stop: {m['bikes']} bikes {m['from_name']} -> {m['to_name']} ({m['distance_m']} m)"
-             for m in p["moves"]]
-    message = "DRY RUN - would dispatch:\n" + "\n".join(lines) + "\nNothing was sent."
+    message = "DRY RUN - would dispatch:\n" + "\n".join(dispatch_lines(p)) + "\nNothing was sent."
     store.log_event(action_id, "executed_dry_run", "system", {"message": message})
     return message
+
+
+def dispatch_lines(p: dict) -> list[str]:
+    """Per-truck route when the proposal has one (planner.assign_trucks), else one line per move."""
+    if not p.get("trucks"):
+        return [f"  truck stop: {m['bikes']} bikes {m['from_name']} -> {m['to_name']} ({m['distance_m']} m)"
+                for m in p["moves"]]
+    lines = []
+    for t in p["trucks"]:
+        leave = pd.Timestamp(t["leave_by"]).tz_convert(C.TZ)
+        late = f", {t['late_min']} min late even leaving now" if t["late_min"] else ""
+        lines.append(f"  truck {t['truck']}: leave by {leave:%H:%M} ({t['road_km']} km by road, "
+                     f"about {t['drive_and_handling_min']} min with handling{late})")
+        for s in t["stops"]:
+            due = f", forecast empty in {s['deadline_min']} min" if s["action"] == "drop" else ""
+            lines.append(f"    {s['seq']}. {s['action']} {s['bikes']} bikes at {s['name']} "
+                         f"(t+{s['eta_min']} min{due})")
+    return lines
