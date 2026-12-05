@@ -88,9 +88,36 @@ run "no-moves: one count, 0; fixtures have no Approve; failures have no trace li
   S.plan = "ready"; S.llm = "mistral"; go("plan"); const pv = !!document.querySelector("#approve"); S.llm = "openai";
   return pv ? "preview approvable" : "";'
 
-run "untraced run says Not traced and never has a trace" "$PRE"'
-  reset(); S.trace = "off"; go("plan"); askNow(); render(); const t = shown("plan"); S.trace = "on";
-  if (document.querySelector("#plan a.link")) return "trace link shown"; return t.includes("Not traced") ? "" : "no Not traced label";'
+run "D5: Langfuse off disables Ask with the planning-off message; no proposal can start" "$PRE"'
+  reset(); S.trace = "off"; go("plan"); const t = shown("plan"), btn = [...document.querySelectorAll("#plan button")].find(b => b.textContent.startsWith("Ask"));
+  S.trace = "on"; if (!t.includes("Langfuse is off: planning is disabled so every plan has a trace")) return "no D5 message";
+  if (!btn || !btn.disabled) return "Ask enabled"; return document.querySelector("#approve") ? "approve shown" : "";'
+
+run "D6: a second example of the same recorded case shows no trace link; example label stays on receipt and log" "$PRE"'
+  reset(); S.planOrigin = FAILED; go("plan"); const a = askNow(); render(); const l1 = document.querySelectorAll("#plan a.link").length;
+  const b = askNow(); render(); const l2 = document.querySelectorAll("#plan a.link").length;
+  if (l1 !== 1 || l2 !== 0) return "links " + l1 + " then " + l2;
+  if (!shown("plan").includes("trace link appears after a real run")) return "no placeholder";
+  S.planOrigin = MON; const p = askNow(); render(); set("#who", "T"); set("#phrase", "approve " + p.id); document.querySelector("#approve").click();
+  if (!shown("plan").includes("example of a fresh run")) return "receipt lost the example label";
+  go("log"); const rows = [...document.querySelectorAll("#logtable tr[data-pid=\"" + p.id + "\"]")];
+  return rows.length === 3 && rows.every(r => r.textContent.includes("example")) ? "" : "log rows not all tagged example";'
+
+run "Friday greedy receipt: only no action vs this plan, never a gpt-4.1 plan number" "$PRE"'
+  reset(); S.planOrigin = FAILED; go("plan"); askNow(); render(); document.querySelector("[data-plan=greedy]").click();
+  const g = S.proposals[S.proposals.length - 1]; set("#who", "T"); set("#phrase", "approve " + g.id); document.querySelector("#approve").click();
+  const w = document.querySelector("#whatif").textContent.replace(/\s+/g, " ");
+  if (/gpt-4\.1 plan|greedy plan/.test(w)) return "three-way comparator on the receipt";
+  return w.includes("no action · " + AG[FAILED].greedy.zero_bike_min.toLocaleString("en-GB") + " this plan") ? "" : "two-way line missing";'
+
+run "retry timeout shows attempt 1 with its reason, then attempt 2: no answer" "$PRE"'
+  reset(); S.plan = "retrytimeout"; go("plan"); const t = shown("plan"); S.plan = "ready";
+  if (!t.includes(AG[RETRIED].llm.rejected[0])) return "no attempt 1 reason"; if (!t.includes("no answer (timeout after 120 s)")) return "no attempt 2 line";
+  return /not called/.test(t) ? "says not called" : "";'
+
+run "replay controls stay visible while scrolling" '
+  S.oi = ORIGINS.indexOf(MON); S.step = 4; go("replay"); window.scrollTo(0, 700); const r = document.querySelector("#replay .rtop").getBoundingClientRect(); window.scrollTo(0, 0);
+  return r.top >= 0 && r.top < 90 ? "" : "control bar top " + Math.round(r.top);'
 
 run "approved receipt: big number, network line and timing assumption above y=800" "$PRE"'
   reset(); go("plan"); const p = askNow(); render(); set("#who", "Test"); set("#phrase", "approve " + p.id); document.querySelector("#approve").click();

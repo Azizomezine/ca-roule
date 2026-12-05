@@ -134,7 +134,7 @@ function chips() {
 }
 const WF = {
   live: [["live", "State", [["ok", "Feed up"], ["loading", "Forecasting"], ["down", "Feed down"]]], ["clock", "Clock", [["real", "Real"], ["example", "Example 05:10"]]]],
-  plan: [["plan", "State", [["ready", "Normal"], ["loading", "Asking"], ["nomoves", "No legal moves"], ["timeout", "Timeout"], ["http", "HTTP error"], ["tracing", "Tracing error"]]],
+  plan: [["plan", "State", [["ready", "Normal"], ["loading", "Asking"], ["nomoves", "No legal moves"], ["timeout", "Timeout"], ["retrytimeout", "Retry timeout"], ["http", "HTTP error"], ["tracing", "Trace refused"]]],
     ["planOrigin", "Moment", [[MON, "Mon 07:00"], [RETRIED, "Tue 07:00, retried"], [FAILED, "Fri 07:00, fails twice"]]]],
 };
 function wf() {
@@ -276,7 +276,7 @@ function renderReplay() {
   const foot = `<p class="approx">This is the frozen backtest's scored cohort (run ${EV.backtest.run_id || "of 5 Dec"}). It keeps stations with bikes at the forecast moment and at least one reading in the four scored 15-min slots (<code>eligible</code> in videplein/backtest.py); that set aside 100 rows with bikes but no reading, over the 28 moments. Live alerts do not use this filter. Times are slot ends: the 07:00 to 07:15 slot (stored as 07:00) shows as 07:15, and “empty by 07:30” means a zero reading in the slot ending 07:30.</p>`;
   const head = revealed
     ? `<p class="lead"><span class="v">${o.hits}</span> of 30 flagged stations ran out of bikes by ${hhmm(t0, 60)}. ${o.positives} ran out in the scored cohort.</p><p class="sub">Picking the 30 with the fewest bikes caught ${ph.hits.persistence}; same time last week, ${ph.hits.seasonal_week}; a random 30, ${ph.hits.random}. 30 flags cannot catch all ${o.positives}.</p>${toPlan}`
-    : `<p class="lead">30 stations flagged at ${t0}.${step ? ` ${soFar} of 30 so far.` : ""} Result at ${hhmm(t0, 60)}.</p><p class="sub">Flags were fixed before anything below happened. The outcome comes from the frozen backtest's scored cohort, the same run as the Evaluation numbers.</p>`;
+    : `<p class="lead">30 stations flagged at ${t0}.${step ? ` ${soFar} of 30 so far.` : ""} Result at ${hhmm(t0, 60)}.</p><p class="sub">Forecast scores were fixed at ${t0}. The replay ranks the backtest's scored cohort, which keeps stations with bikes at ${t0} and at least one reading in the next hour.</p>`;
   el.innerHTML = `<div class="sheet rtop" style="margin-top:4px">
       <div class="picker"><label class="field" style="grid-template-columns:auto auto;align-items:center;gap:8px">Forecast moment<select id="om">${ORIGINS.map((x, i) => `<option value="${i}"${i === S.oi ? " selected" : ""}>${olab(x)}</option>`).join("")}</select></label></div>
       <div class="reveal"><button class="btn sm" id="pl">${icon(S.playing ? "pause" : "play", 14)}${S.playing ? "Pause" : "Play"}</button>
@@ -353,7 +353,8 @@ function newProposal(origin, kind, why) {   // what agent.propose (or the greedy
   S.seq += 1;
   const A = AG[origin][kind], id = pid(`${origin}|${kind}|${S.seq}`);
   const p = { id, seq: S.seq, origin, kind, A, status: kind === "greedy" ? "proposed" : A.status, why: why || "",
-    model: kind === "greedy" ? "greedy rule" : "openai:gpt-4.1", traced: kind !== "greedy" && S.trace === "on", at: hhmm(otime(origin), 1 + S.seq % 3) };
+    model: kind === "greedy" ? "greedy rule" : "openai:gpt-4.1", traced: kind !== "greedy", example: kind !== "greedy",
+    traceUrl: kind !== "greedy" && !S.proposals.some(q => q.A === A) ? A.trace_url : null, at: hhmm(otime(origin), 1 + S.seq % 3) };
   S.proposals.push(p); S.cur[origin] = id; S.plan = "ready";
   return p;
 }
@@ -361,6 +362,7 @@ const curP = () => S.proposals.find(p => p.id === S.cur[S.planOrigin]) || null;
 const inputs = id => (S.inputs[id] = S.inputs[id] || { who: "", phrase: "", why: "" });
 function planView() {
   if (S.llm === "mistral") return "preview";
+  if (S.trace !== "on") return "notrace";            // D5: no Langfuse, no planning
   if (S.plan !== "ready") return S.plan;              // loading, nomoves, timeout, http, tracing
   const p = curP();
   if (!p) return "empty";
@@ -417,6 +419,7 @@ function renderPlan() {
     if (to === "greedy") { newProposal(o, "greedy", b.dataset.why); render(); }
   });
   el.querySelectorAll("[data-eval]").forEach(b => b.onclick = () => { S.evalCase = ORIGINS.indexOf(S.planOrigin); S.evalFrom = "plan"; go("eval"); });
+  el.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => go(b.dataset.goto));
 }
 function byLine(p) {
   if (p.kind === "greedy") return p.why ? esc(p.why) : "greedy rule, no model (no model key)";
@@ -431,20 +434,24 @@ function planHead(view, p, A, t0) {
   if (view === "nomoves") return `<p class="lead">No legal moves at this moment, so the model was not asked.</p>`;
   if (view === "timeout") return `<p class="lead">No plan: OpenAI did not answer within 120 s.</p>`;
   if (view === "http") return `<p class="lead">No plan: OpenAI answered with an HTTP error.</p>`;
-  if (view === "tracing") return `<p class="lead">No plan: the run could not open its Langfuse trace.</p>`;
+  if (view === "tracing") return `<p class="lead">No plan: Langfuse is configured but refused this run's trace.</p>`;
+  if (view === "notrace") return `<p class="lead">Planning is off: Langfuse is not configured.</p>`;
+  if (view === "retrytimeout") return `<p class="lead">No plan: attempt 1 was rejected and the retry got no answer.</p>`;
   if (view === "failed") return `<p class="lead">No plan to approve: gpt-4.1's answer failed the validator twice.</p>`;
   if (view === "preview") return `<p class="lead">Layout preview only: how a Mistral plan would look. Not a run, not approvable.</p>`;
   return `<p class="lead">${A.moves.length} moves, ${A.bikes} bikes, 2 trucks${p.kind === "greedy" ? ", greedy rule" : ""}. Waiting for a person to decide.</p>`;
 }
-function traceLink(A, label, traced) {
-  if (!traced || !A || !A.trace_url) return `<span class="st" style="color:var(--warn-ink)">${icon("warn", 14)}Not traced</span>`;
-  return `<a class="link" style="font-size:.84rem" href="${esc(A.trace_url)}" target="_blank" rel="noopener">${icon("ext", 14)}${label || "Langfuse trace"}<span class="muted" style="font-weight:500">${traceTail}</span></a>`;
+function traceLink(A, label, traced, url) {
+  if (!traced || !A) return `<span class="st" style="color:var(--warn-ink)">${icon("warn", 14)}Not traced</span>`;
+  url = url === undefined ? A.trace_url : url;
+  if (!url) return `<span class="muted" style="font-size:.8rem">trace link appears after a real run</span>`;
+  return `<a class="link" style="font-size:.84rem" href="${esc(url)}" target="_blank" rel="noopener">${icon("ext", 14)}${label || "Langfuse trace"}<span class="muted" style="font-weight:500">${traceTail}</span></a>`;
 }
 function attemptsList(p, A, view) {
   if (p && p.kind === "greedy") return `<ul class="attempts"><li><span class="who">Code only</span><span>Greedy rule: highest risk first, nearest donor, each receiver once. No language model, no trace.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}valid</span></li></ul>`;
   const rows = A.rejected.map((r, i) => `<li><span class="who">Attempt ${i + 1}</span><span>gpt-4.1 answered; <b>validator rejected</b>: ${esc(r)}. The model was told why.</span><span class="st" style="color:var(--err-ink)">${icon("x", 14)}rejected</span></li>`);
   if (A.status === "proposed") rows.push(`<li><span class="who">Attempt ${A.attempts}</span><span>gpt-4.1 answered; validator: ${A.moves.length} of ${A.moves.length} moves legal, no receiver twice, no donor overdrawn.</span><span class="st" style="color:var(--ok)">${icon("check", 14)}passed</span></li>`);
-  const link = view === "preview" ? `<span class="approx" style="margin:0">No trace: a preview is not a run.</span>` : traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace", p.traced);
+  const link = view === "preview" ? `<span class="approx" style="margin:0">No trace: a preview is not a run.</span>` : traceLink(A, A.attempts > 1 ? "Langfuse trace, both attempts" : "Langfuse trace", p.traced, p.traceUrl);
   const note = view === "preview" ? "" : p.traced ? `One trace per run; it holds ${A.attempts === 1 ? "the call and its check" : "both calls and both checks"}.` : "Langfuse was off for this run.";
   return `<ul class="attempts">${rows.join("")}</ul><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:4px"><span class="approx" style="margin:0">${note}</span>${link}</div>`;
 }
@@ -464,14 +471,13 @@ function routes(A, t0) {
 }
 function whatIf(p, A, o, none, t0) {
   const n = touched(A), recv = new Set(A.moves.map(m => m.to_id)).size, don = n.size - recv;
-  const other = p.kind === "greedy" ? ["gpt-4.1 plan", AG[o].llm] : ["greedy plan", AG[o].greedy];
   const arrivals = A.trucks.flatMap(t => drops(t).map(s => t.leave_by_min + s.eta_min)).sort((a, b) => a - b);
   return `<div class="whatif-c" id="whatif" style="margin-top:10px;border-top:1px solid var(--rule);padding-top:10px">
     <h3 style="margin:0 0 6px;font-size:.86rem">What would plan ${p.id} have changed? <span class="muted" style="font-weight:500">simulate.replay on these ${A.moves.length} moves, ${t0} to ${hhmm(t0, 120)}</span></h3>
     <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;align-items:baseline">
       <div class="wi"><div class="v">${fmt(A.touched_without)} <small>to</small> ${fmt(A.touched_with)}</div></div>
       <div class="approx" style="margin:0"><i class="dot v"></i> no-bike station-minutes at the ${n.size} stations it touches (${recv} receivers, ${don} donors). Includes ${fmt(A.donor_min)} min at donors it emptied.</div>
-      <div style="grid-column:1 / -1;font-size:.86rem"><b>Whole network, no bikes:</b> ${fmt(none.zero_bike_min)} <small>no action</small> · ${fmt(A.zero_bike_min)} <small>this plan</small> · ${fmt(other[1].zero_bike_min)} <small>${other[0]}</small>. <span class="muted">No free dock: ${fmt(none.no_dock_min)} · ${fmt(A.no_dock_min)} · ${fmt(other[1].no_dock_min)}.</span></div>
+      <div style="grid-column:1 / -1;font-size:.86rem"><b>Whole network, no bikes:</b> ${fmt(none.zero_bike_min)} <small>no action</small> · ${fmt(A.zero_bike_min)} <small>this plan</small>. <span class="muted">No free dock: ${fmt(none.no_dock_min)} · ${fmt(A.no_dock_min)}. Other plans for this moment: Evaluation.</span></div>
       <p class="approx" style="grid-column:1 / -1;margin:0;border-left:3px solid var(--warn-line);padding-left:8px"><b>Best case:</b> all moves simulated from ${hhmm(t0, 15)}; the trucks would really arrive ${hhmm(t0, arrivals[0])} to ${hhmm(t0, arrivals[arrivals.length - 1])}. Riders unchanged: it counts minutes with zero bikes, not trips.</p></div></div>`;
 }
 function planPanel(view, o, p, A, none, t0) {
@@ -480,14 +486,23 @@ function planPanel(view, o, p, A, none, t0) {
     <p style="margin:0 0 12px">Each request is a fresh run with its own plan id. The model picks moves from the ${cands} that code already proved possible, then explains. A validator re-checks every number. Nothing moves until a person approves.</p>
     <button class="btn" data-plan="ask">Ask ${S.llm === "none" ? "for the greedy plan" : modelName(true)}</button></div></div>`;
   if (view === "loading") return `<div class="sheet"><header><h2>Plan</h2><span class="hint">usually 5 to 15 s, gives up after 120 s</span></header><div class="body">
-    <div class="call info">${icon("info")}<div>Sent ${cands} legal moves to <b>${modelName()}</b>. ${S.trace === "on" ? "Trace opened in Langfuse." : "Langfuse is off: this run will be marked Not traced."}</div></div>${skelRows(4)}
+    <div class="call info">${icon("info")}<div>Sent ${cands} legal moves to <b>${modelName()}</b>. Trace opened in Langfuse.</div></div>${skelRows(4)}
     <p class="approx">No Cancel button: the app cannot discard a call already in flight. It stops waiting after 120 s (the HTTP timeout in agent.py).</p></div></div>`;
   if (view === "nomoves") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp dry">no legal moves</span> ${fixture()}</header><div class="body">
     <div class="call info">${icon("info")}<div><b>Code found 0 legal moves.</b> No station within 1.5 km of an at-risk station has spare bikes, so there is nothing to choose from. The model was not called; nothing is logged and there is no trace.</div></div>
     <p class="approx">Fixture: none of the 28 recorded moments had zero candidates (fewest: ${Math.min(...ORIGINS.map(x => AG[x].llm.candidates))}).</p></div></div>`;
-  const fail = { timeout: ["no answer", "<b>OpenAI did not answer within 120 s</b> (httpx timeout). The validator never ran.", "OpenAI timed out"],
-    http: ["HTTP error", "<b>OpenAI answered HTTP 429 (rate limited)</b>. The validator never ran.", "OpenAI returned an HTTP error"],
-    tracing: ["not traced", "<b>Langfuse did not accept the trace</b>, and runs must be traced, so the model was not called (tracing.UntracedRunError). Not a model failure.", "Langfuse refused the trace"] }[view];
+  if (view === "notrace") return `<div class="sheet"><header><h2>Plan</h2><span class="stamp dry">planning off</span></header><div class="body">
+    <div class="call warn">${icon("warn")}<div><b>Langfuse is off: planning is disabled so every plan has a trace.</b> Set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY and restart. Replay and Evaluation still work.</div></div>
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" disabled>Ask ${modelName(true)}</button><button class="btn ghost" data-goto="eval">Open Evaluation</button></div></div></div>`;
+  if (view === "retrytimeout") { const R = AG[RETRIED].llm; return `<div class="sheet"><header><h2>Plan</h2><span class="stamp inv">no answer</span> ${fixture()}</header><div class="body">
+    <ul class="attempts"><li><span class="who">Attempt 1</span><span>gpt-4.1 answered; <b>validator rejected</b>: ${esc(R.rejected[0])}. The model was told why.</span><span class="st" style="color:var(--err-ink)">${icon("x", 14)}rejected</span></li>
+    <li><span class="who">Attempt 2</span><span>no answer (timeout after 120 s). No HTTP status: there was no response.</span><span class="st" style="color:var(--err-ink)">${icon("x", 14)}timeout</span></li></ul>
+    <div class="call err" style="margin-top:10px">${icon("x")}<div>No valid plan from this run. The rejected attempt stays in its trace; nothing to approve.</div></div>
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Try again (new run)</button><button class="btn ghost" data-plan="greedy" data-why="gpt-4.1 retry timed out; showing the greedy rule's plan">Show the greedy plan for ${t0}</button></div>
+    <p class="approx">Fixture: attempt 1 is Tue 1 Dec's recorded rejection; no recorded run timed out.</p></div></div>`; }
+  const fail = { timeout: ["no answer", "<b>Attempt 1: no answer from OpenAI within 120 s</b> (httpx timeout, so no HTTP status). The validator never ran.", "OpenAI timed out"],
+    http: ["HTTP error", "<b>Attempt 1: OpenAI responded HTTP 429 (rate limited)</b>. The validator never ran.", "OpenAI returned an HTTP error"],
+    tracing: ["trace refused", "<b>Langfuse is configured but refused this run's trace</b>, and runs must be traced, so the model was not called. Not a model failure.", "Langfuse refused the trace"] }[view];
   if (fail) return `<div class="sheet"><header><h2>Plan</h2><span class="stamp inv">${fail[0]}</span> ${fixture()}</header><div class="body">
     <div class="call err">${icon("x")}<div>${fail[1]} No proposal id, nothing to approve.</div></div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Try again (new run)</button><button class="btn ghost" data-plan="greedy" data-why="${fail[2]}; showing the greedy rule's plan">Show the greedy plan for ${t0}</button></div>
@@ -497,7 +512,8 @@ function planPanel(view, o, p, A, none, t0) {
     <div class="call err" style="margin-top:10px">${icon("x")}<div><b>Rejected twice; counted as no moves.</b> Logged once as <i>invalid</i> under ${p.id} with both reasons. This happened at 4 of 28 recorded moments.</div></div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-plan="ask">Ask again (new run, new id)</button><button class="btn ghost" data-plan="greedy" data-why="gpt-4.1 plan ${p.id} rejected twice; showing the greedy rule's plan">Show the greedy plan for ${t0}</button></div></div></div>`;
   const d = p && S.decisions[p.id];
-  const stamp = view === "approved" ? `<span class="stamp ok">approved</span><span class="stamp dry">dry run logged</span>` : view === "rejected" ? `<span class="stamp no">rejected</span>` : view === "preview" ? `<span class="stamp dry">preview</span> ${fixture("not a run, not approvable")}` : `<span class="stamp prop">proposed</span>${p.kind === "llm" ? ` ${fixture(EXAMPLE)}` : ""}`;
+  const exTag = p && p.example ? ` ${fixture(EXAMPLE)}` : "";
+  const stamp = view === "approved" ? `<span class="stamp ok">approved</span><span class="stamp dry">dry run logged</span>${exTag}` : view === "rejected" ? `<span class="stamp no">rejected</span>${exTag}` : view === "preview" ? `<span class="stamp dry">preview</span> ${fixture("not a run, not approvable")}` : `<span class="stamp prop">proposed</span>${p.kind === "llm" ? ` ${fixture(EXAMPLE)}` : ""}`;
   const by = view === "preview" ? "layout preview with the Mistral Large 4 label; no Mistral run exists" : p.kind === "greedy" ? `<span class="chip warn">${icon("warn", 13)}${byLine(p)}</span>` : byLine(p);
   const header = `<header><h2>${view === "preview" ? "Plan preview" : `Plan ${p.id}`}</h2>${stamp}<span class="hint">${by}</span></header>`;
   let decision;
@@ -630,26 +646,26 @@ function logRows() {
   const rows = [];
   for (const p of S.proposals) {
     const A = p.A;
-    if (p.status === "invalid") rows.push([p.origin, `${p.at}:20`, p.id, "invalid", "guardrail", `2 attempts: ${A.rejected.join("; then ")}`, p]);
-    else rows.push([p.origin, `${p.at}:20`, p.id, "proposed", p.kind === "greedy" ? "greedy rule" : `agent:${p.model}`, `${A.moves.length} moves, ${A.bikes} bikes${p.kind === "greedy" ? `, no model${p.why ? ` (${p.why.split(";")[0]})` : ""}` : A.attempts > 1 ? `, after 1 retry (${A.rejected[0]})` : ""}`, p]);
+    if (p.status === "invalid") rows.push([p.origin, `${p.at}:20`, p.id, "invalid", "guardrail", `2 attempts: ${A.rejected.join("; then ")}`, p, p.example]);
+    else rows.push([p.origin, `${p.at}:20`, p.id, "proposed", p.kind === "greedy" ? "greedy rule" : `agent:${p.model}`, `${A.moves.length} moves, ${A.bikes} bikes${p.kind === "greedy" ? `, no model${p.why ? ` (${p.why.split(";")[0]})` : ""}` : A.attempts > 1 ? `, after 1 retry (${A.rejected[0]})` : ""}`, p, p.example]);
     const d = S.decisions[p.id];
     if (!d) continue;
     if (d.event === "approved") {
-      rows.push([p.origin, `${d.at}:40`, p.id, "approved", `human:${d.who}`, `typed “approve ${p.id}”`, null]);
-      rows.push([p.origin, `${d.at}:41`, p.id, "executed_dry_run", "system", `${A.moves.length} moves, ${A.bikes} bikes recorded, no truck sent`, null]);
-    } else rows.push([p.origin, `${d.at}:40`, p.id, "rejected", `human:${d.who}`, `reason: “${d.why}”`, null]);
+      rows.push([p.origin, `${d.at}:40`, p.id, "approved", `human:${d.who}`, `typed “approve ${p.id}”`, null, p.example]);
+      rows.push([p.origin, `${d.at}:41`, p.id, "executed_dry_run", "system", `${A.moves.length} moves, ${A.bikes} bikes recorded, no truck sent`, null, p.example]);
+    } else rows.push([p.origin, `${d.at}:40`, p.id, "rejected", `human:${d.who}`, `reason: “${d.why}”`, null, p.example]);
   }
   return rows.sort((a, b) => (a[0] + a[1]) < (b[0] + b[1]) ? -1 : 1);
 }
 const STAMP = { proposed: ["prop", "proposed"], invalid: ["inv", "invalid"], approved: ["ok", "approved"], rejected: ["no", "rejected"], executed_dry_run: ["dry", "dry run"] };
 function renderLog() {
   const all = logRows(), rows = all.filter(r => S.logFilter === "all" || r[3] === S.logFilter);
-  const trace = p => !p ? `<span class="muted">no model call</span>` : p.kind === "greedy" ? `<span class="muted">no model, no trace</span>` : traceLink(p.A, "Langfuse", p.traced);
+  const trace = p => !p ? `<span class="muted">no model call</span>` : p.kind === "greedy" ? `<span class="muted">no model, no trace</span>` : traceLink(p.A, "Langfuse", p.traced, p.traceUrl);
   $("#log").innerHTML = `<div class="head"><div><p class="lead">${all.length} events, ${all.filter(r => r[3] === "executed_dry_run").length} dry run, <span class="v">0</span> real truck moves.</p>
     <p class="sub">Every proposal, check, decision and dry run, in order, from the ClickHouse table vp.action_log (Store.events()). Every row names the proposal id it belongs to. Nothing is deleted: a rejected plan stays, stamped. Recorded evaluation answers are not here; they live in Evaluation.</p></div></div>
     <div class="sheet"><header><h2>Events</h2><span role="group" aria-label="Filter events" style="margin-left:auto;display:inline-flex;gap:6px;flex-wrap:wrap">${["all", "proposed", "invalid", "approved", "rejected", "executed_dry_run"].map(f => `<button class="btn ghost sm" data-f="${f}" aria-pressed="${S.logFilter === f}">${f === "all" ? "All" : STAMP[f][1]}</button>`).join("")}</span></header>
-    <div class="body"><table id="logtable"><colgroup><col style="width:178px"><col style="width:86px"><col style="width:110px"><col style="width:170px"><col><col style="width:190px"></colgroup><thead><tr><th>Moment, time</th><th>Plan</th><th>Event</th><th>Actor</th><th>Detail</th><th>Trace</th></tr></thead><tbody>${rows.map(r => `<tr data-pid="${r[2]}" data-ev="${r[3]}"><td class="n" style="text-align:left">${olab(r[0]).replace(/, \d\d:\d\d$/, "")}, ${r[1]}</td><td><code>${r[2]}</code></td><td><span class="stamp ${STAMP[r[3]][0]}">${STAMP[r[3]][1]}</span></td><td>${esc(r[4])}</td><td>${esc(r[5])}</td><td>${r[3] === "proposed" || r[3] === "invalid" ? trace(r[6]) : `<span class="muted">no model call</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="padding:20px">${all.length ? `No ${STAMP[S.logFilter][1]} events yet.` : "No events yet. Rows appear when a plan is proposed on the Plan tab and when someone approves or rejects it."}</td></tr>`}</tbody></table>
-    <p class="approx">Plan ids and clock times are wireframe samples; the app reads them from vp.action_log.</p></div></div>`;
+    <div class="body"><table id="logtable"><colgroup><col style="width:178px"><col style="width:86px"><col style="width:110px"><col style="width:170px"><col><col style="width:190px"></colgroup><thead><tr><th>Moment, time</th><th>Plan</th><th>Event</th><th>Actor</th><th>Detail</th><th>Trace</th></tr></thead><tbody>${rows.map(r => `<tr data-pid="${r[2]}" data-ev="${r[3]}"><td class="n" style="text-align:left">${olab(r[0]).replace(/, \d\d:\d\d$/, "")}, ${r[1]}</td><td><code>${r[2]}</code></td><td><span class="stamp ${STAMP[r[3]][0]}">${STAMP[r[3]][1]}</span></td><td>${esc(r[4])}${r[7] ? ` ${fixture("example")}` : ""}</td><td>${esc(r[5])}</td><td>${r[3] === "proposed" || r[3] === "invalid" ? trace(r[6]) : `<span class="muted">no model call</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="padding:20px">${all.length ? `No ${STAMP[S.logFilter][1]} events yet.` : "No events yet. Rows appear when a plan is proposed on the Plan tab and when someone approves or rejects it."}</td></tr>`}</tbody></table>
+    <p class="approx">Plan ids and clock times are wireframe samples; the app reads them from vp.action_log. Rows tagged “example” belong to an example of a fresh run (recorded answer); a recorded trace is linked once, later examples say the link appears after a real run.</p></div></div>`;
   $("#log").querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.logFilter = b.dataset.f; renderLog(); });
 }
 
