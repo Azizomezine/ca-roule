@@ -236,3 +236,15 @@ def test_calibration_origins_are_the_week_before_holdout():
     o = calibrate.origins()
     assert len(o) == 28 and o[0] == pd.Timestamp("2026-11-21 07:00", tz="Europe/Paris")
     assert max(o) < backtest.origins()[0] and calibrate.FIT_END == backtest.C.HOLDOUT_START
+
+
+def test_import_results_fills_tables_once(store, tmp_path):
+    origin = pd.Timestamp("2026-12-02 12:00", tz="Europe/Paris")
+    (tmp_path / "backtest.json").write_text('{"model": "m"}')  # an old summary without run_id
+    replay_frame(origin).to_parquet(tmp_path / "replay.parquet", index=False)
+    assert store.import_results(tmp_path) == {"risk_rows": 3}
+    assert store.import_results(tmp_path) == {}
+    pd.testing.assert_frame_equal(store.risk_at(origin), replay_frame(origin).sort_values("station_id")
+                                  .reset_index(drop=True))
+    store.write_risk("20261205T030000Z-dddddd", "holdout", replay_frame(origin).assign(p_empty_60=0.25))
+    assert (store.risk_at(origin).p_empty_60 == 0.25).all()  # a real run outranks the import

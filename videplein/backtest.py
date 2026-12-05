@@ -11,7 +11,7 @@ only sees slots strictly before its origin.
 ClickHouse is the system of record: each origin's history is read from vp.status_15m with
 `ts < origin` in the query (`Store.history`, after tvr/backtest.py:30-39) and checked equal
 to `Grid.until(origin)` before forecasting; the risk table and the 8-step forecast band go to
-vp.risk_60 and vp.forecast_steps under one run id (tvr/backtest.py:43-50, 103), and the
+vp.risk_60 and vp.forecast_steps under one run id (tvr/backtest.py:44-53, 95), and the
 summary to vp.runs. Metrics listed in the PROTOCOL.md appendix (WQL, coverage by horizon,
 paired bootstrap intervals, input hashes) are added under `added_after_protocol` and change
 none of the pre-registered numbers.
@@ -46,7 +46,7 @@ def protocol_sha256(text: str) -> str:
 
 
 def new_run_id(tag: str = "") -> str:
-    """Sortable by time, after qudotcom/timestral-vs-rte (MIT), tvr/backtest.py:45."""
+    """Sortable by time, after qudotcom/timestral-vs-rte (MIT), tvr/backtest.py:44."""
     return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + tag + uuid.uuid4().hex[:6]
 
 

@@ -196,7 +196,7 @@ class Store:
         if not meta.exists():
             return {}
         summary = json.loads(meta.read_text())
-        run_id = summary.get("run_id", "imported")
+        run_id = summary.get("run_id", "00000000T000000Z-imported")  # sorts before any real run
         have = self.df(f"SELECT count() AS n FROM vp.risk_60 WHERE run_id = '{run_id}'").n[0]
         if have:
             return {}

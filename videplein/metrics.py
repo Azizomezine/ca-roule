@@ -1,7 +1,7 @@
 """Forecast and decision statistics added after the pre-registered run (PROTOCOL.md appendix).
 
 `pinball`, `wql` and `coverage` are copied from guillaumevele/ahead-of-time-demo (MIT),
-aot/metrics.py:20-36. The paired bootstrap over origins is adapted from the same repo,
+aot/metrics.py:18-36. The paired bootstrap over origins is adapted from the same repo,
 aot/backtest.py:45-53 (`relative_mae_ci`): resample whole origins with replacement, keep the
 methods paired, take the 2.5 and 97.5 percentiles.
 """
