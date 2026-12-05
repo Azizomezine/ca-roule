@@ -90,6 +90,8 @@ The q10 to q90 interval contained the observed count 78% of the time (nominal 80
 2. **Propose.** [The planner](videplein/planner.py) enumerates legal moves and bike limits. The Large 4 orchestrator, drafter and critic work from those candidates. [The validator](videplein/agent.py) rejects unknown moves, oversize loads, duplicate receivers, overdrawn donors and plans over six stops.
 3. **Approve and replay.** [A named dispatcher](videplein/approval.py) types the exact confirmation phrase. The dry run is logged in ClickHouse. [The replay](videplein/simulate.py) compares the same two hours with and without the approved moves. With tracing configured, Langfuse records the agent calls and validator checks.
 
+**In production:** one Timestral-28M run a day at 04:00 Europe/Paris, a 24-hour forecast for all 1,515 stations in about 5 seconds, alerts grouped into 3-hour blocks, then the same plan, validate and approve loop. Full description, with what is built and what is still to adapt: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+
 ### Architecture
 
 ![Animated architecture: Hugging Face to ClickHouse to Timestral to risk and planner to Mistral Large 4, then validator, dispatcher approval, dry run and dashboard; agent runs traced in Langfuse](docs/architecture.gif)
