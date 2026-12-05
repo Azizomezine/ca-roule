@@ -16,9 +16,13 @@ uv sync
 uv run python -m videplein fetch       # ~95 MB from Hugging Face into data/velib
 uv run python -m videplein load        # builds vp.stations and vp.status_15m
 uv run python -m videplein backtest    # held-out week, 28 forecast moments, ~20 min on a laptop CPU
+uv run python -m videplein evaluate    # LLM vs greedy vs no action on the 28 moments (calls the LLM)
+uv run python -m videplein.calibrate   # calibrate P(empty) on the week before, score on the held-out week
 uv run streamlit run app.py            # the dashboard
 uv run pytest                          # offline tests: no model, no key, no data
 ```
+
+`load` also imports the committed results in `results/`, so the dashboard works without rerunning the backtest. Current state, results and the remaining work: [STATUS.md](STATUS.md). The redesigned dashboard is specified in `design/` (open `design/wireframe.html`).
 
 Optional keys, read from the environment: `MISTRAL_API_KEY`; `OPENAI_API_KEY` as a test stand-in when no Mistral key is set (model `OPENAI_MODEL`, default `gpt-4.1`, labelled as a stand-in everywhere); with neither, the agent falls back to a greedy plan, labelled as such; `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`. The CLI refuses an untraced agent run unless you pass `--allow-untraced`.
 
