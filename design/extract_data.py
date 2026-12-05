@@ -1,7 +1,8 @@
 """Build design/data.js: the real numbers the wireframe shows, from committed results only.
 
     uv run python design/extract_data.py          # write data.js, then run the checks
-    uv run python design/extract_data.py --check  # checks only, against the existing data.js
+    uv run python design/extract_data.py --check  # data check only, against the existing data.js
+A data-check row with no reference value fails; every row needs a source.
 
 No model runs here. Sources (all committed by agents A1 and A2):
   results/replay.parquet         one risk row per station and origin (what Store.risk_at returns)
@@ -200,16 +201,34 @@ def checks(VP: dict) -> list[tuple[str, object, object]]:
     out.append(("live new Plein flags >=50%", newp, 0))
     out.append(("live already empty", sum(1 for p in pts if p["b"] == 0), 26))
     out.append(("live no free dock", sum(1 for p in pts if p["d"] == 0), 45))
-    out.append(("live no dock but bikes<cap (dock fault?)", sum(1 for p in pts if p["d"] == 0 and p["b"] < p["cap"]), None))
+    out.append(("live full (no dock, bikes >= capacity)", sum(1 for p in pts if p["d"] == 0 and p["b"] >= p["cap"]), 29))
+    out.append(("live no dock but bikes<cap (dock fault?)", sum(1 for p in pts if p["d"] == 0 and p["b"] < p["cap"]), 16))
+    # round 3: what-if comparator, touched-station counts, calibration means, cohort filter, alert glyph
+    out.append(("Mon 07:00 network zero-bike greedy", A[MON]["greedy"]["zero_bike_min"], 8520))
+    out.append(("Mon 07:00 donor-emptied min (inside the with-plan total)", m["donor_min"], 15))
+    for o, n in ((MON, 12), ("2026-11-28 12:00:00+01:00", 11), ("2026-11-30 12:00:00+01:00", 11)):
+        mv = A[o]["llm"]["moves"]
+        out.append((f"llm touched stations {o[:16]}", len({x["from_id"] for x in mv} | {x["to_id"] for x in mv}), n))
+    out.append(("Tue 1 Dec 07:00 retried plan bikes", A["2026-12-01 07:00:00+01:00"]["llm"]["bikes"], 27))
+    out.append(("fewest llm candidates (no-moves fixture note)", min(A[o]["llm"]["candidates"] for o in A), 33))
+    rb = [b for b in VP["evaluation"]["calibration"]["raw"]["bins"] if b["n"]]
+    nb = sum(b["n"] for b in rb)
+    out.append(("calib raw mean score % (title)", round(sum(b["n"] * b["mean_pred"] for b in rb) / nb * 100, 1), round(cal["test"]["raw"]["mean_pred"] * 100, 1)))
+    out.append(("calib observed run-out % (title)", round(sum(b["n"] * b["observed"] for b in rb) / nb * 100, 1), round(cal["test"]["positive_rate"] * 100, 1)))
+    rp = pd.read_parquet(RES / "replay.parquet", columns=["eligible", "bikes_now"])
+    out.append(("eligible filter: bike-positive rows excluded", int(((~rp.eligible) & (rp.bikes_now > 0)).sum()), 100))
+    out.append(("Mon 07:00 top-30 alerts below 50%", sum(1 for f in mon["flagged"] if f["pe"] < 0.5), 26))
     return out
 
 
 def run_checks(VP: dict) -> bool:
-    ok = True
+    ok, n_ok, n_all = True, 0, 0
     for label, shown, src in checks(VP):
-        good = src is None or shown == src or (isinstance(shown, float) and abs(shown - src) < 1e-3)
+        good = src is not None and (shown == src or (isinstance(shown, float) and abs(shown - src) < 1e-3))
         ok &= good
-        print(f"{'ok ' if good else 'BAD'} {label}: {shown}" + ("" if src is None else f" (source {src})"))
+        n_all += 1; n_ok += good
+        print(f"{'ok ' if good else 'BAD'} {label}: {shown}" + (" (no reference: fails)" if src is None else f" (source {src})"))
+    print(f"data check: {n_ok} of {n_all} passed")
     return ok
 
 
