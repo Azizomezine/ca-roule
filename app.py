@@ -11,6 +11,7 @@ Timestral on the current Paris feed. Action log: every proposal and decision.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -121,6 +122,12 @@ def origins() -> list[pd.Timestamp]:
 @st.cache_data
 def risk_at(origin: pd.Timestamp) -> pd.DataFrame:
     return store().risk_at(origin, run_id=FROZEN)
+
+
+@st.cache_data
+def replay_sql(origin: pd.Timestamp) -> list[dict]:
+    """The SQL behind the replayed numbers at `origin`, as Store executes it."""
+    return store().replay_sql(origin, FROZEN, risk_at(origin).station_id.to_numpy())
 
 
 @st.cache_data
@@ -609,6 +616,46 @@ def agents_block(res):
     st.markdown("<div class='att'>" + "<br>→ ".join(rows) + "</div>", unsafe_allow_html=True)
 
 
+def short_ids(sql: str) -> str:
+    """Display only: a long `station_id IN (...)` list becomes its first ids and a count, and
+    epoch timestamps get their UTC time in a comment. The query itself is unchanged."""
+    def cut(m):
+        ids = m.group(1).split(", ")
+        return m.group(0) if len(ids) <= 6 else f"station_id IN ({', '.join(ids[:5])}, /* ... {len(ids):,} ids in all */)"
+    def when(m):
+        return f"{m.group(0)} /* {pd.Timestamp(int(m.group(1)), unit='s', tz='UTC'):%Y-%m-%d %H:%M} UTC */"
+    sql = re.sub(r"toDateTime\((\d+), 'UTC'\)", when, sql)
+    return re.sub(r"station_id IN \(([0-9, ]+)\)", cut, sql)
+
+
+def sql_block(res):
+    """The SQL and the Timestral call behind this plan's numbers (forecast agent, Langfuse span)."""
+    fa = (res.get("agents") or {}).get("forecast_agent") or {}
+    if not (fa.get("sql") or fa.get("timestral")):
+        return
+    with st.expander("SQL and forecast call"):
+        for q in fa.get("sql") or []:
+            st.caption(q["label"])
+            st.code(short_ids(re.sub(r"\n {12}", "\n", q["sql"]).strip()), language="sql", wrap_lines=True)
+        tp = fa.get("timestral") or {}
+        if tp:
+            st.caption("Timestral call (forecast.timestral)")
+            st.code(f"model     {tp['model']}\nrevision  {tp['revision']}\n"
+                    f"context   {tp['context_steps']:,} steps of 15 min ({tp['context_days']} days)\n"
+                    f"horizon   {tp['horizon_steps']} steps ({tp['horizon_min']} min)\n"
+                    f"quantiles {', '.join(str(x) for x in tp['quantiles'])} ({tp['quantiles_source']})\n"
+                    f"series    {tp['series']:,} stations, one forecast each", language="text", wrap_lines=True)
+        sc = fa.get("scale") or {}
+        if sc:
+            st.caption("What ClickHouse holds (count() over each table)")
+            st.code(f"vp.status_15m     {sc['status_15m_rows']:,} rows, {sc['stations_reporting']:,} stations\n"
+                    f"vp.stations       {sc['stations']:,} rows\n"
+                    f"vp.risk_60        {sc['risk_rows']:,} rows ({sc['stored_forecast_origins']:,} stored forecasts "
+                    f"of all of Paris)\n"
+                    f"vp.forecast_steps {sc['forecast_step_rows']:,} rows (q10, q50, q90 per station and step)",
+                    language="text", wrap_lines=True)
+
+
 def plan_card(res, origin, risk_df):
     pid = res["id"]
     status = store().status(pid)
@@ -635,6 +682,7 @@ def plan_card(res, origin, risk_df):
             st.markdown(f"<div class='att'>✓ <b>Attempt {res['attempts']}</b>: {short} answered; validator: {n} of "
                         f"{n} moves legal, no receiver twice, no donor overdrawn.</div>", unsafe_allow_html=True)
         agents_block(res)
+        sql_block(res)
         if res.get("trace_url"):
             st.markdown(f"<div class='muted'>One trace per run; it holds every call and every check. "
                         f"<a href='{res['trace_url']}' target='_blank'>Langfuse trace</a></div>",
@@ -697,7 +745,7 @@ def plan_view():
     origin = ss["origin"]
     key = str(origin)
     risk_df = risk_at(origin)
-    snap = agent.Snapshot.from_risk(origin, risk_df)
+    snap = agent.Snapshot.from_risk(origin, risk_df, sql=replay_sql(origin))
     if ss.pop("ask_now", None) == key and tracer().enabled and snap.candidates:
         ask(origin, snap)
     res = ss["plan"].get(key)

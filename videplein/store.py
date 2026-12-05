@@ -92,6 +92,50 @@ def _pivot(d: pd.DataFrame, ids: np.ndarray, index: pd.DatetimeIndex) -> Grid:
     return Grid(ids, index, bikes, docks)
 
 
+def history_sql(origin, station_ids, start) -> str:
+    """The query `Store.history` runs: slots from `start` up to, not including, `origin`."""
+    return (
+        f"""
+            SELECT station_id, ts, bikes, docks FROM vp.status_15m
+            WHERE ts < {_sql_ts(origin)} AND ts >= {_sql_ts(start)} AND station_id IN ({_ids_sql(station_ids)})
+            """
+    )
+
+
+def risk_at_sql(origin, run_id: str | None = None) -> str:
+    """The query `Store.risk_at` runs."""
+    o = _sql_ts(origin)
+    cols = ", ".join(c for c in RISK_COLUMNS)
+    run = f"'{_q(run_id)}'" if run_id else f"(SELECT max(run_id) FROM vp.risk_60 WHERE origin = {o})"
+    return (
+        f"""
+            SELECT {cols} FROM vp.risk_60
+            WHERE origin = {o} AND run_id = {run}
+            ORDER BY station_id
+            """
+    )
+
+
+def matrix_sql(min_coverage: float, slots: int) -> str:
+    """The query `Store.matrix` runs for the station x slot matrix."""
+    return (
+        f"""
+            SELECT station_id, ts, bikes, docks FROM vp.status_15m
+            WHERE station_id IN (
+                SELECT station_id FROM vp.status_15m GROUP BY station_id
+                HAVING count() >= {min_coverage} * {slots})
+            """
+    )
+
+
+SCALE_SQL = ("SELECT (SELECT count() FROM vp.status_15m) AS status_15m_rows, "
+             "(SELECT uniqExact(station_id) FROM vp.status_15m) AS stations_reporting, "
+             "(SELECT count() FROM vp.stations) AS stations, "
+             "(SELECT count() FROM vp.forecast_steps) AS forecast_step_rows, "
+             "(SELECT count() FROM vp.risk_60) AS risk_rows, "
+             "(SELECT uniqExact(run_id, origin) FROM vp.risk_60) AS stored_forecast_origins")
+
+
 @dataclass
 class Grid:
     """Station x time matrix of bikes (NaN = no reading)."""
@@ -225,14 +269,8 @@ class Store:
         (closed for works, new, or broken sensors)."""
         rng = self.df("SELECT min(ts) AS a, max(ts) AS b FROM vp.status_15m")
         index = pd.date_range(_utc(rng.a[0]), _utc(rng.b[0]), freq=C.STEP)
-        d = self.df(
-            f"""
-            SELECT station_id, ts, bikes, docks FROM vp.status_15m
-            WHERE station_id IN (
-                SELECT station_id FROM vp.status_15m GROUP BY station_id
-                HAVING count() >= {min_coverage} * {len(index)})
-            """
-        )
+        self.last_matrix_sql = matrix_sql(min_coverage, len(index))
+        d = self.df(self.last_matrix_sql)
         return _pivot(d, np.sort(d.station_id.unique()), index)
 
     def history(self, origin: pd.Timestamp, station_ids: np.ndarray, start: pd.Timestamp) -> Grid:
@@ -245,12 +283,7 @@ class Store:
         ids = np.asarray(station_ids)
         if len(index) == 0 or len(ids) == 0:
             return Grid(ids, index, np.full((len(ids), len(index)), np.nan), np.full((len(ids), len(index)), np.nan))
-        d = self.df(
-            f"""
-            SELECT station_id, ts, bikes, docks FROM vp.status_15m
-            WHERE ts < {_sql_ts(origin)} AND ts >= {_sql_ts(start)} AND station_id IN ({_ids_sql(ids)})
-            """
-        )
+        d = self.df(history_sql(origin, ids, start))
         return _pivot(d, ids, index)
 
     # --- backtest outputs ----------------------------------------------------
@@ -310,20 +343,28 @@ class Store:
     def risk_at(self, origin: pd.Timestamp, run_id: str | None = None) -> pd.DataFrame:
         """The risk table at `origin` from `run_id`, or from the latest run that has it when
         `run_id` is None: the columns of results/replay.parquet, one row per station, ordered by station id."""
-        o = _sql_ts(origin)
-        cols = ", ".join(c for c in RISK_COLUMNS)
-        run = f"'{_q(run_id)}'" if run_id else f"(SELECT max(run_id) FROM vp.risk_60 WHERE origin = {o})"
-        d = self.df(
-            f"""
-            SELECT {cols} FROM vp.risk_60
-            WHERE origin = {o} AND run_id = {run}
-            ORDER BY station_id
-            """
-        )
+        d = self.df(risk_at_sql(origin, run_id))
         d["origin"] = _local(d.origin)
         for c in _RISK_FLOATS:
             d[c] = d[c].astype(float)
         return d[list(RISK_COLUMNS)].reset_index(drop=True)
+
+    def scale(self) -> dict:
+        """Row counts that show the size of what ClickHouse holds; one count() query."""
+        d = self.df(SCALE_SQL)
+        return {k: int(d[k][0]) for k in d.columns}
+
+    def replay_sql(self, origin: pd.Timestamp, run_id: str | None, station_ids) -> list[dict]:
+        """The SQL behind a replayed plan, as the code executes it: the `risk_at` read of the stored
+        risk table, and the backtest's `history` read that fed Timestral at `origin`. The backtest
+        called `history(origin, matrix().station_ids, matrix().index[0])`; the stations are the
+        stored risk table's and the start is the first slot in vp.status_15m."""
+        first = self.df("SELECT min(ts) AS a FROM vp.status_15m").a[0]
+        out = [{"label": "Risk table read now (Store.risk_at)", "sql": risk_at_sql(origin, run_id)}]
+        if not pd.isna(first) and len(np.atleast_1d(station_ids)):
+            out.append({"label": "History the backtest forecast from (Store.history, ts < origin)",
+                        "sql": history_sql(origin, np.atleast_1d(station_ids), _utc(first))})
+        return out
 
     def band(self, origin: pd.Timestamp, station_ids, run_id: str | None = None) -> pd.DataFrame:
         """Forecast band at `origin` for the given stations, from `run_id` (latest run when None):

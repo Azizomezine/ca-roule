@@ -283,3 +283,25 @@ def test_langfuse_log_has_one_item_per_origin_and_one_run_per_arm():
     assert llm_evals["zero_bike_min_saved_vs_none"] > 0
     assert {s["name"] for s in fake.scores} >= {"eval_zero_bike_min", "eval_valid_plan"}
     assert all(s["trace_id"] == "t" * 32 for s in fake.scores)
+
+
+def test_forecast_agent_reports_its_sql_timestral_call_and_scale(store):
+    sql = [{"label": "Risk table read now (Store.risk_at)", "sql": "SELECT 1"}]
+    snap = agent.Snapshot.from_risk(ORIGIN, risk_table(), sql=sql)
+    res = agent.propose(store, tracing.Tracer(None), ORIGIN, snap=snap, llm=Scripted(greedy_answer(snap.candidates)),
+                        llm_name="fake", allow_untraced=True)
+    fa = res["agents"]["forecast_agent"]
+    assert fa["sql"] == sql
+    assert fa["timestral"] == {"model": C.MODEL_ID, "revision": C.MODEL_REVISION, "context_steps": C.CONTEXT,
+                               "context_days": C.CONTEXT_DAYS, "horizon_steps": C.HORIZON, "horizon_min": 120,
+                               "quantiles": [0.1, 0.5, 0.9], "quantiles_source": "stored in vp.forecast_steps",
+                               "series": len(risk_table()), "covariates": False}
+    assert set(fa["scale"]) == {"status_15m_rows", "stations_reporting", "stations", "forecast_step_rows",
+                                "risk_rows", "stored_forecast_origins"}
+    assert json.loads(store.events(res["id"]).payload.iloc[0])["agents"]["forecast_agent"]["sql"] == sql
+
+
+def test_forecast_agent_without_sql_still_reports_the_call(store):
+    res = run(store, Scripted(greedy_answer(agent.Snapshot.from_risk(ORIGIN, risk_table()).candidates)))[1]
+    assert res["agents"]["forecast_agent"]["sql"] == []
+    assert res["agents"]["forecast_agent"]["timestral"]["series"] == len(risk_table())
