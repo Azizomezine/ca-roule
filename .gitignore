@@ -1,0 +1,10 @@
+.venv/
+.chdb/
+.env
+__pycache__/
+.pytest_cache/
+*.pyc
+node_modules/
+receipts/
+data/
+results/backtest.log

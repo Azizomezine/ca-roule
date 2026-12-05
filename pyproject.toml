@@ -1,0 +1,27 @@
+[project]
+name = "vide-plein"
+version = "0.1.0"
+description = "Forecast which Velib' stations run empty, let Mistral Large 4 propose truck moves, a human approves."
+requires-python = ">=3.11"
+dependencies = [
+    "chdb>=4.5.1",
+    "langfuse>=5.2.0",
+    "mistralai>=3.8.0",
+    "pandas>=3.1.1",
+    "pyarrow>=18",
+    "timestral",
+    "streamlit>=1.40",
+    "pydeck>=0.9",
+    "plotly>=5.24",
+    "httpx>=0.28",
+]
+
+[tool.uv.sources]
+timestral = { git = "https://github.com/mistralai/timestral.git" }
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
