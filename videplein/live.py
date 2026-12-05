@@ -3,8 +3,8 @@
 Sources, tried in order:
 1. Velib's own GBFS feed (`station_status.json`). Behind Cloudflare; on 2026-12-05 it
    answered HTTP 403 to every client we tried, with or without a browser User-Agent.
-2. Paris open data, dataset `velib-disponibilite-en-temps-reel` (Licence Ouverte /
-   etalab-2.0), which republishes the same feed. It answered 200 with 1,525 stations.
+2. Paris open data, dataset `velib-disponibilite-en-temps-reel` (ODbL, per its
+   catalog metadata), which republishes the same feed. It answered 200 with 1,525 stations.
    It is not real time: each record carries `duedate`, the station's last report, and
    on 2026-12-05 the newest one was about 40 minutes older than the request.
 
