@@ -246,17 +246,21 @@ class Store:
             return {}
         summary = json.loads(meta.read_text())
         run_id = summary.get("run_id", "00000000T000000Z-imported")  # sorts before any real run
-        have = self.df(f"SELECT count() AS n FROM vp.risk_60 WHERE run_id = '{run_id}'").n[0]
-        if have:
-            return {}
+        present = self.df(f"""
+            SELECT
+                (SELECT count() FROM vp.risk_60 WHERE run_id = '{run_id}') AS risks,
+                (SELECT count() FROM vp.forecast_steps WHERE run_id = '{run_id}') AS steps,
+                (SELECT count() FROM vp.runs WHERE run_id = '{run_id}') AS runs
+        """).iloc[0]
         out = {}
-        if (results / "replay.parquet").exists():
+        if not present.risks and (results / "replay.parquet").exists():
             out["risk_rows"] = self.write_risk(run_id, "holdout", pd.read_parquet(results / "replay.parquet"),
                                                summary.get("model", C.MODEL_ID))
-        if (results / "forecast_steps.parquet").exists():
+        if not present.steps and (results / "forecast_steps.parquet").exists():
             out["step_rows"] = self.write_steps(run_id, pd.read_parquet(results / "forecast_steps.parquet"),
                                                 summary.get("model", C.MODEL_ID))
-        self.write_run(run_id, "backtest", summary)
+        if not present.runs:
+            self.write_run(run_id, "backtest", summary)
         return out
 
     def stations(self) -> pd.DataFrame:
