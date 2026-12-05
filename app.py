@@ -11,6 +11,7 @@ Timestral on the current Paris feed. Action log: every proposal and decision.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -37,7 +38,9 @@ st.markdown("""
 @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap');
 html, body, [class*="css"], .stMarkdown, button, input, select { font-family: 'Archivo', sans-serif; }
 .stApp { background: #e9ecf0; }
-.block-container { padding-top: 2.6rem; max-width: 1400px; }
+header[data-testid="stHeader"] { display:none; }
+.stTabs [data-baseweb="tab"] p { font-size:16px; font-weight:600; }
+.block-container { padding-top: 1rem; max-width: 1400px; }
 .vp-top { display:flex; align-items:center; gap:10px; justify-content:space-between; margin-bottom:-6px; }
 .vp-brand { font-weight:800; font-size:21px; color:#15171c; }
 .chip { display:inline-block; padding:3px 11px; border-radius:999px; border:1px solid #c9ced6; background:#fff;
@@ -360,7 +363,11 @@ def replay_view():
                 "outcome": [outcome(r) for r in flagged.itertuples()],
             })
             ev = st.dataframe(table, hide_index=True, height=300, on_select="rerun", selection_mode="single-row",
-                              key=f"flagtable:{origin}", width="stretch")
+                              key=f"flagtable:{origin}", width="stretch",
+                              column_config={"Sq.": st.column_config.TextColumn(width=36),
+                                             "Station": st.column_config.TextColumn(width=170),
+                                             t0: st.column_config.NumberColumn(width=44),
+                                             f"{t60} fcst": st.column_config.TextColumn(width=66)})
             rows = ev.selection.rows if ev and ev.selection else []
             if rows:
                 sel = int(flagged.station_id.iloc[rows[0]])
@@ -568,7 +575,7 @@ def plan_card(res, origin, risk_df):
              "rejected": "<span class='stamp bad'>rejected</span>",
              "invalid": "<span class='stamp bad'>invalid x2</span>"}.get(status, "")
     conf = f" · confidence {res['confidence']}" if res.get("confidence") else ""
-    st.markdown(f"### Plan {pid} {stamp}", unsafe_allow_html=True)
+    st.markdown(f"<div style='font-size:21px;font-weight:800'>Plan {pid} {stamp}</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='muted'>by {model_label(res.get('llm_model'))}{conf}</div>", unsafe_allow_html=True)
     if res.get("fallback_reason"):
         st.markdown(f"<div class='prov'>{res['fallback_reason']}</div>", unsafe_allow_html=True)
@@ -597,6 +604,9 @@ def plan_card(res, origin, risk_df):
         a.button("Ask again", key=f"again:{pid}", on_click=ask_cb, args=(origin,))
         b.button(f"Show the greedy plan for {hm(origin)}", key=f"greedy:{pid}", on_click=show_greedy,
                  args=(origin, snap, f"{short} plan {pid} rejected twice; showing the greedy rule's plan"))
+        return
+    if status != "proposed":
+        receipt_and_whatif(res, origin, risk_df)
         return
     for t in res.get("trucks") or []:
         first, last = planner_arrive(t)
@@ -810,7 +820,7 @@ def eval_view():
     fig = go.Figure(go.Bar(
         y=[names[m] for m in ms], x=[ab[m]["precision"] for m in ms], orientation="h",
         marker_color=[VIDE if m == "timestral" else "#9aa3b2" for m in ms],
-        text=[f"{ab[m]['hits']} · {ab[m]['precision']:.0%}" for m in ms], textposition="outside",
+        text=[f"{ab[m]['hits']} · {ab[m]['precision']:.0%}" for m in ms], textposition="inside", insidetextanchor="start", textfont=dict(color="#fff"),
         error_x=dict(type="data", symmetric=False, array=[ci[m][1] - ab[m]["precision"] for m in ms],
                      arrayminus=[ab[m]["precision"] - ci[m][0] for m in ms], thickness=1.6, width=6, color=INK)))
     fig.update_layout(title="Top-30 alerts that ran out within the hour", height=300, xaxis_range=[0, .75],
@@ -902,9 +912,39 @@ def eval_view():
 
 # ---------------------------------------------------------------- live ---------------
 
-@st.cache_data(ttl=600)
-def live_forecast(slot: str) -> pd.DataFrame:  # the 15-min slot is the cache key
-    return live.forecast_now()
+LIVE_SCRIPT = """
+import json, sys
+from videplein import live
+try:
+    rt = live.forecast_now()
+except live.FeedUnavailable as e:
+    json.dump({"unavailable": e.attempts}, open(sys.argv[1] + ".json", "w"))
+    sys.exit(0)
+rt.to_parquet(sys.argv[1] + ".parquet")
+json.dump({"live": rt.attrs["live"]}, open(sys.argv[1] + ".json", "w"))
+"""
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def live_forecast(slot: str) -> pd.DataFrame:
+    """live.forecast_now in a child process: it opens its own chDB, and chDB allows one per process.
+    `slot` (the 15-min slot) is the cache key."""
+    import subprocess
+    import sys
+    import tempfile
+
+    base = Path(tempfile.mkdtemp(prefix="vp-live-")) / slot.replace(":", "").replace(" ", "_")
+    run = subprocess.run([sys.executable, "-c", LIVE_SCRIPT, str(base)], cwd=C.ROOT, capture_output=True,
+                         text=True, timeout=600)
+    meta_path = Path(str(base) + ".json")
+    if run.returncode != 0 or not meta_path.exists():
+        raise RuntimeError(f"live forecast failed: {run.stderr[-600:]}")
+    meta = json.loads(meta_path.read_text())
+    if "unavailable" in meta:
+        raise live.FeedUnavailable([tuple(a) for a in meta["unavailable"]])
+    rt = pd.read_parquet(str(base) + ".parquet")
+    rt.attrs["live"] = meta["live"]
+    return rt
 
 
 def live_refresh():
@@ -1071,7 +1111,7 @@ def log_view():
     if pick:
         out = out[out.Event.isin(pick)]
     st.dataframe(out.iloc[::-1], hide_index=True, width="stretch",
-                 column_config={"Trace": st.column_config.LinkColumn("Trace", display_text=r"(https?://.*traces/.{6}).*")})
+                 column_config={"Trace": st.column_config.LinkColumn("Trace", display_text=r"https://.*/traces/(.{8}).*")})
 
 
 if replay_t.open:
