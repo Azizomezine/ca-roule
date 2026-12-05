@@ -24,7 +24,7 @@ The model never computes a number: code lists the legal moves and their sizes, t
 
 ## 3. The SQL and the forecast call (45 s)
 
-Open "SQL and forecast call" under the agents panel (if merged): the ClickHouse query that cut the history strictly before 07:00, the stored forecast it read, and the Timestral parameters (model, revision, context, horizon, quantiles, number of series). Every forecast is stored in ClickHouse with its run id and model.
+Open "SQL and forecast call" under the agents panel: the ClickHouse query that cut the history strictly before 07:00, the stored forecast it read, and the Timestral parameters (model, revision, context, horizon, quantiles, number of series). Every forecast is stored in ClickHouse with its run id and model.
 
 ## 4. The decision with its range (45 s)
 

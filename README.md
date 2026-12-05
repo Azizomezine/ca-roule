@@ -78,6 +78,8 @@ The organizers allow code written before hacking started (10:30, 5 Dec 2026) if 
 | 13:30 | Cost per run (Large 4 list price), reasoning effort per role, evaluation runs all four roles |
 | 13:40 | Agent traces are public links |
 | 13:54 | Forecast range next to each truck move: median and q10 to q90, bikes needed in each case |
+| 14:10 | Reliability: retries on transient API errors, every station above 50% risk gets a stop, drafter and critic see the greedy plan, each run records how it compares with greedy |
+| 14:13 | The ClickHouse SQL and the Timestral call behind each plan, shown in the Plan tab and on the forecast-agent span in Langfuse |
 
 Demo script in the organizers' order: [docs/PITCH.md](docs/PITCH.md).
 
