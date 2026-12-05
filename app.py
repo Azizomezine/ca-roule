@@ -667,8 +667,28 @@ def plan_view():
         touched = len({m["from_id"] for m in res["moves"]} | {m["to_id"] for m in res["moves"]})
         head = (f"Dry run of plan {res['id']} logged by {who}. Simulated no-bike minutes at the {touched} stations "
                 f"it touches: {w['empty_min_without']:,} to {w['empty_min_with']:,}.")
+    elif ok and status == "rejected":
+        d = store().events(res["id"])
+        who = str(d[d.event == "rejected"].actor.iloc[-1]).removeprefix("human:")
+        head = f"Plan {res['id']} rejected by {who}. Nothing was sent; a new request gets a new id."
+    elif ok and res["status"] == "invalid":
+        head = f"Plan {res['id']} was rejected twice by the validator; counted as no moves."
+    elif ok and res.get("llm_model") == "greedy rule":
+        head = (f"{len(res['moves'])} moves, {res['bikes_total']} bikes, {len(res.get('trucks') or [])} trucks, "
+                "greedy rule. Waiting for a person to decide.")
     elif ok and res["status"] == "proposed":
         head = f"Plan {res['id']}: {len(res['moves'])} moves, {res['bikes_total']} bikes, waiting for a dispatcher."
+    elif isinstance(res, dict) and "failure" in res:
+        prov = "OpenAI" if llm_name.startswith("openai") else "Mistral"
+        head = {"timeout": f"No plan: {prov} did not answer within 120 s.",
+                "http": f"No plan: {prov} responded HTTP {res.get('status_code')}.",
+                "network": f"No plan: {prov} could not be reached.",
+                "tracing": "No plan: Langfuse refused the trace, so the model was not called."}.get(
+                    res["failure"], "No plan: the model call failed.")
+    elif not tracer().enabled:
+        head = "Planning is off: Langfuse is not configured."
+    elif not snap.candidates:
+        head = f"0 legal moves at {moment(origin)}: nothing to plan."
     st.markdown(f"<div class='lead'>{head}</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='sub'>{moment(origin)} (replay of the held-out week). Code found "
                 f"<b>{len(snap.candidates)} legal moves</b> (a donor with spare bikes within 1.5 km); the model may "
