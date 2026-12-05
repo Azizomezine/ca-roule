@@ -1,4 +1,4 @@
-"""Command line: python -m videplein {load,propose,review,execute,log,backtest}
+"""Command line: python -m videplein {fetch,load,propose,review,execute,log,backtest,evaluate}
 
 Shape from guillaumevele/ahead-of-time-demo (MIT), aot/__main__.py.
 """
@@ -29,6 +29,13 @@ def main() -> int:
     e.add_argument("id")
     sub.add_parser("log", help="print the action log")
     sub.add_parser("backtest", help="held-out week backtest (PROTOCOL.md), ~20 min")
+    v = sub.add_parser("evaluate", help="three-arm paired eval (none, greedy, llm) on the 28 held-out origins")
+    v.add_argument("--arms", default="none,greedy,llm", help="comma-separated subset of none,greedy,llm")
+    v.add_argument("--limit", type=int, default=None, help="first N origins only (smoke test; writes no results)")
+    v.add_argument("--no-langfuse", action="store_true", help="do not log the dataset and experiment runs")
+    v.add_argument("--allow-untraced", action="store_true", help="run the llm arm even if Langfuse is not configured")
+    v.add_argument("--readback", metavar="ISO_UTC", default=None,
+                   help="only count the scores and observations Langfuse stored since this time, then exit")
     args = ap.parse_args()
 
     if args.cmd == "fetch":
@@ -41,6 +48,26 @@ def main() -> int:
     if args.cmd == "backtest":
         out = backtest.run()
         print(json.dumps({k: v for k, v in out.items() if k != "per_origin"}, indent=2))
+        return 0
+
+    if args.cmd == "evaluate":
+        from datetime import datetime
+
+        from . import evaluate
+
+        if args.readback:
+            print(json.dumps(evaluate.readback(datetime.fromisoformat(args.readback)), indent=2))
+            return 0
+        arms = tuple(a.strip() for a in args.arms.split(",") if a.strip())
+        if not set(arms) <= set(evaluate.ARMS) or "none" not in arms:
+            print(f"refused: arms must include none and be among {evaluate.ARMS}", file=sys.stderr)
+            return 2
+        try:
+            evaluate.run(arms=arms, allow_untraced=args.allow_untraced, langfuse=not args.no_langfuse,
+                         limit=args.limit)
+        except tracing.UntracedRunError as err:
+            print(f"refused: {err}", file=sys.stderr)
+            return 2
         return 0
 
     store = Store(C.DB_PATH)

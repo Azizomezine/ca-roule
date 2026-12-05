@@ -52,6 +52,12 @@ def replay(grid: Grid, origin: pd.Timestamp, moves: list[dict], cap: np.ndarray,
                                       for m in moves if m["from_id"] in row) * 15),
         "full_min_without": full_without,
         "full_min_with": full_with,
+        # Network-wide (every station on the grid), so plans that touch different stations
+        # compare on one denominator. Slots with no reading (NaN) count as neither.
+        "empty_min_all_without": empty(actual) * 15,
+        "empty_min_all_with": empty(after) * 15,
+        "full_min_all_without": empty(docks) * 15,
+        "full_min_all_with": empty(docks_after) * 15,
         "per_station": per_station,
         "actual": actual,
         "after": after,

@@ -4,7 +4,10 @@ The agent can only *propose*. It chooses among moves the planner already proved
 possible; a deterministic validator re-checks the answer; the proposal is written to
 the ClickHouse action log as `proposed` and stops there (see approval.py).
 
-Structure from guillaumevele/ahead-of-time-demo (MIT), aot/agent.py.
+Structure from guillaumevele/ahead-of-time-demo (MIT), aot/agent.py. The single retry
+with the validator's reason is the idea of Nerve's validated query plan
+(shrikantwagh/nerve-iot-telemetry, backend/api/nerve/ai/query_POST.xs:497-634, violations
+returned to the caller as text), rebuilt here; no code copied.
 """
 
 from __future__ import annotations
@@ -43,6 +46,17 @@ SYSTEM = (
 
 LLM = Callable[[list[dict]], tuple[str, dict]]
 
+CANDS_MARKER = "Candidate moves (JSON):\n"
+
+RETRY = ("The validator rejected your previous answer: {reason}. Nothing was dispatched. "
+         "Answer again with one corrected JSON object in the same format, choosing only "
+         "move ids from the candidate list above and respecting every rule.")
+
+
+def prompt_view(cands: list[dict]) -> list[dict]:
+    """What the model sees of each candidate: everything except the routing coordinates."""
+    return [{k: v for k, v in c.items() if k not in planner.COORD_KEYS} for c in cands]
+
 
 def mistral_llm(messages: list[dict]) -> tuple[str, dict]:
     from mistralai.client import Mistral
@@ -73,7 +87,8 @@ def openai_llm(messages: list[dict]) -> tuple[str, dict]:
 
 def stub_llm(messages: list[dict]) -> tuple[str, dict]:
     """Offline stand-in: answers with the greedy plan. Used by tests and when no key is set."""
-    cands = json.loads(messages[-1]["content"].split("Candidate moves (JSON):\n", 1)[1])
+    user = next(m["content"] for m in messages if m["role"] == "user" and CANDS_MARKER in m["content"])
+    cands = json.loads(user.split(CANDS_MARKER, 1)[1])
     plan = planner.greedy(cands)
     return json.dumps({"moves": plan, "rationale": "Greedy baseline (no language model): highest "
                        "risk first, nearest donor.", "confidence": "medium"}), {"input": 0, "output": 0}
@@ -153,13 +168,19 @@ def snapshot(grid: Grid, stations: pd.DataFrame, origin: pd.Timestamp) -> Snapsh
 
 def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | None = None,
             llm: LLM | None = None, llm_name: str | None = None, allow_untraced: bool = False,
-            snap: Snapshot | None = None) -> dict:
-    """One agent run at `origin`. Returns {"id", "status", ...}. Never executes anything."""
+            snap: Snapshot | None = None, context: dict | None = None) -> dict:
+    """One agent run at `origin`. Returns {"id", "status", "attempts", ...}. Never executes anything.
+
+    If the validator rejects the model's answer, the model gets one more call with its own
+    answer and the exact rejection appended (C.LLM_MAX_ATTEMPTS calls at most). The run is
+    logged `invalid` only if that retry fails too. `context` is added to the trace input
+    (the evaluation tags its runs with it)."""
     require(tracer, allow_untraced)
     if llm is None:
         llm, llm_name = default_llm()
     action_id = uuid.uuid4().hex[:8]
-    with tracer.observe("agent", "velib-rebalance", input={"action_id": action_id, "origin": str(origin)}) as root:
+    with tracer.observe("agent", "velib-rebalance", input={"action_id": action_id, "origin": str(origin),
+                                                                     **(context or {})}) as root:
         if snap is None:
             with tracer.observe("tool", "clickhouse.status_15m") as obs:
                 grid = grid if grid is not None else store.matrix()
@@ -179,24 +200,43 @@ def propose(store: Store, tracer: Tracer, origin: pd.Timestamp, grid: Grid | Non
         messages = [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": f"Time: {origin.tz_convert(C.TZ):%A %d %B %H:%M} (Paris).\n"
-                                        f"Candidate moves (JSON):\n{json.dumps(cands)}"},
+                                        f"{CANDS_MARKER}{json.dumps(prompt_view(cands))}"},
         ]
-        with tracer.observe("generation", "llm.chat", model=llm_name, input=messages) as gen:
-            raw, usage = llm(messages)
-            gen.update(output=raw, usage_details=usage)
-        with tracer.observe("guardrail", "validate-proposal", input=raw) as obs:
-            proposal, reason = validate(raw, cands)
-            obs.update(output=proposal or {"rejected": reason})
+        proposal, reasons, raw = None, [], ""
+        for attempt in range(1, C.LLM_MAX_ATTEMPTS + 1):
+            if attempt > 1:  # one more call, with the model's own answer and the exact rejection
+                messages = messages + [{"role": "assistant", "content": raw},
+                                       {"role": "user", "content": RETRY.format(reason=reasons[-1])}]
+            name = "llm.chat" if attempt == 1 else "llm.chat.retry"
+            with tracer.observe("generation", name, model=llm_name, input=messages,
+                                metadata={"attempt": attempt}) as gen:
+                raw, usage = llm(messages)
+                gen.update(output=raw, usage_details=usage)
+            with tracer.observe("guardrail", "validate-proposal", input=raw, metadata={"attempt": attempt}) as obs:
+                proposal, reason = validate(raw, cands)
+                obs.update(output=proposal or {"rejected": reason})
+            if proposal is not None:
+                break
+            reasons.append(reason)
         trace_id = tracer.trace_id()
         if proposal is None:
-            store.log_event(action_id, "invalid", "guardrail", {"reason": reason, "raw": raw[:600], "trace_id": trace_id})
-            result = {"id": action_id, "status": "invalid", "reason": reason}
+            store.log_event(action_id, "invalid", "guardrail", {"reason": reasons[-1], "reasons": reasons,
+                                                                "attempts": attempt, "raw": raw[:600],
+                                                                "trace_id": trace_id})
+            result = {"id": action_id, "status": "invalid", "reason": reasons[-1], "reasons": reasons,
+                      "attempts": attempt, "llm_model": llm_name, "trace_id": trace_id,
+                      "trace_url": tracer.trace_url(trace_id)}
         else:
+            with tracer.observe("tool", "planner.assign_trucks") as obs:
+                trucks = planner.assign_trucks(proposal["moves"], origin)
+                obs.update(output=trucks)
             proposal |= {"origin": str(origin), "llm_model": llm_name, "forecast_model": C.MODEL_ID,
+                         "attempts": attempt, "rejected_reasons": reasons, "trucks": trucks,
+                         "truck_assumptions": planner.truck_assumptions(),
                          "trace_id": trace_id, "trace_url": tracer.trace_url(trace_id)}
             store.log_event(action_id, "proposed", f"agent:{llm_name}", proposal)
             result = {"id": action_id, "status": "proposed", **proposal}
-        root.update(output={k: v for k, v in result.items() if k != "moves"})
+        root.update(output={k: v for k, v in result.items() if k not in ("moves", "trucks")})
     tracer.flush()
     return result | {"traced": tracer.enabled}
 
