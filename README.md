@@ -19,6 +19,22 @@
 
 *Monday, 30 November, 07:00 in Paris. Ça Roule flagged 30 stations. By 08:00, 22 of them had run out of bikes. Picking the 30 stations with the fewest bikes at 07:00 would have caught 12.* [View the final frame](docs/readme-replay.png).
 
+## Built for Ahead of Time
+
+![Ahead of Time, a hackathon by Mistral and ClickHouse](docs/aheadoftime.avif)
+
+Ça Roule was built at **Ahead of Time**, a one-day hackathon by Mistral and ClickHouse held on Saturday 5 December 2026 at Albert School in Paris (09:00 to 19:30). The theme was *forecast, then prescribe*: most data is history, but agents that actually do things need to know what happens next.
+
+The rules shaped the design:
+
+- Build on Timestral, Mistral Large 4, ClickHouse and Langfuse. Everything else is open.
+- Timestral does the forecasting. The agents decide what to do with it.
+- Every agent run is traced in Langfuse.
+- Show one backtest on data the model never saw.
+- Nothing touches the real world without a human saying yes.
+
+Here, those rules map to the pipeline: Timestral forecasts station levels, the agent proposes truck moves, Langfuse traces each run, the backtest uses a held-out week, and a dispatcher must type `approve <id>` before a (dry-run) execution.
+
 ## What the dispatcher sees
 
 On 1 to 3 December 2026, about 600 of Paris’s 1,500 Vélib’ stations hit zero bikes each morning. Around 400 stayed empty for more than an hour. With two trucks and three stops per truck in the demo, the question is which stations to reach first.
